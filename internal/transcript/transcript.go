@@ -37,6 +37,8 @@ const (
 	assistant  = "assistant"
 	userRole   = "user"
 	textBlock  = "text"
+	// noteStopped marks a step ended with Esc.
+	noteStopped = "Stopped"
 )
 
 // Caps on what an entry carries, so a long log stays cheap to send.

@@ -5,6 +5,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Claude Code's log: one JSON object per line. Only "user" and
@@ -52,6 +53,10 @@ func (l *Log) feedClaude(line []byte) {
 	// A user message is a plain string or a list of blocks.
 	var s string
 	if json.Unmarshal(c.Message.Content, &s) == nil {
+		if c.Type == userRole && interrupted(s) {
+			l.add(Entry{ID: c.UUID, Kind: KindNote, At: at, Text: noteStopped})
+			return
+		}
 		if c.Type == userRole && !c.IsMeta && people(s) {
 			l.add(Entry{ID: c.UUID, Kind: KindYou, At: at, Text: strings.TrimSpace(s)})
 		}
@@ -61,12 +66,20 @@ func (l *Log) feedClaude(line []byte) {
 	if json.Unmarshal(c.Message.Content, &blocks) != nil {
 		return
 	}
+	l.claudeBlocks(c, at, blocks)
+}
+
+// claudeBlocks reads a message's content blocks: text, tool calls and
+// tool results.
+func (l *Log) claudeBlocks(c claudeLine, at time.Time, blocks []claudeBlock) {
 	for i, b := range blocks {
 		id := c.UUID
 		if i > 0 {
 			id = c.UUID + "#" + itoa(i)
 		}
 		switch {
+		case c.Type == userRole && b.Type == textBlock && interrupted(b.Text):
+			l.add(Entry{ID: id, Kind: KindNote, At: at, Text: noteStopped})
 		case c.Type == userRole && b.Type == textBlock:
 			if !c.IsMeta && people(b.Text) {
 				l.add(Entry{ID: id, Kind: KindYou, At: at, Text: strings.TrimSpace(b.Text)})
@@ -88,6 +101,11 @@ func (l *Log) feedClaude(line []byte) {
 			l.add(Entry{ID: b.ID, Kind: KindTool, At: at, Tool: claudeTool(b.Name, b.Input)})
 		}
 	}
+}
+
+// interrupted is the marker Claude Code writes when Esc stops a step.
+func interrupted(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), "[Request interrupted")
 }
 
 // people is text a person wrote, not something the CLI injected (command

@@ -986,6 +986,13 @@ func (s *Store) UploadFile(ctx context.Context, session, localPath string, progr
 	return s.uploadFile(ctx, session, localPath, true, progress)
 }
 
+// AttachFile puts a local file into the session's workspace like
+// UploadFile, but says nothing to the agent: the caller mentions the path
+// in the message it sends with it (an image pasted into a chat).
+func (s *Store) AttachFile(ctx context.Context, session, localPath string) (string, error) {
+	return s.uploadFile(ctx, session, localPath, false, nil)
+}
+
 func (s *Store) uploadFile(ctx context.Context, session, localPath string, announce bool, progress func(done, total int64)) (string, error) {
 	st, err := os.Stat(localPath)
 	if err != nil {

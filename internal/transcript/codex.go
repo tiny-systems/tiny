@@ -89,7 +89,7 @@ func (l *Log) feedCodex(line []byte) {
 	case "event_msg:context_compacted":
 		l.add(Entry{Kind: KindNote, At: at, Text: "Conversation compacted"})
 	case "event_msg:turn_aborted":
-		l.add(Entry{Kind: KindNote, At: at, Text: "Interrupted"})
+		l.add(Entry{Kind: KindNote, At: at, Text: noteStopped})
 	}
 }
 

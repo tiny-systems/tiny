@@ -23,12 +23,13 @@ func TestClaude(t *testing.T) {
 		`{"type":"assistant","uuid":"a4","isSidechain":true,"message":{"content":[{"type":"text","text":"sub-agent chatter"}]}}`,
 		`{"type":"assistant","uuid":"a5","message":{"content":[{"type":"tool_use","id":"t5","name":"TodoWrite","input":{"todos":[{"content":"Fix it","status":"in_progress"}]}}]}}`,
 		`{"type":"user","uuid":"r1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"FAIL x","is_error":true}]}}`,
+		`{"type":"user","uuid":"s1","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`,
 	)
 	kinds := make([]string, 0, len(l.Entries))
 	for _, e := range l.Entries {
 		kinds = append(kinds, e.Kind)
 	}
-	if got := strings.Join(kinds, ","); got != "you,text,tool,tool,todo" {
+	if got := strings.Join(kinds, ","); got != "you,text,tool,tool,todo,note" {
 		t.Fatalf("kinds %s", got)
 	}
 	run := l.Entries[2].Tool
