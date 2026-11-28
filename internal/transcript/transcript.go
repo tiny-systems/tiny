@@ -1,0 +1,204 @@
+/*
+Package transcript turns an agent's own session log into a conversation a
+person can read: what was said, and each step the agent took (a command
+it ran, a file it changed, what it read), with the step's result folded
+in once it arrives.
+
+It reads both logs tiny's agents write: Claude Code's
+($CLAUDE_CONFIG_DIR/projects/<cwd>/<session>.jsonl) and Codex's rollout
+($CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl). Lines are fed one at a
+time, in order, so a log can be read incrementally as it grows. Hidden
+reasoning is never shown; outputs are capped.
+*/
+package transcript
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Kinds of entry.
+const (
+	KindYou  = "you"  // a message to the agent
+	KindText = "text" // the agent's reply
+	KindTool = "tool" // a step the agent took
+	KindTodo = "todo" // the agent's to-do list, as it set it
+	KindNote = "note" // an event: compacted, interrupted
+)
+
+// Verbs a step is described with, and the roles and block types read.
+const (
+	verbRan    = "Ran"
+	verbEdited = "Edited"
+	verbWrote  = "Wrote"
+	verbUsed   = "Used"
+	assistant  = "assistant"
+	userRole   = "user"
+	textBlock  = "text"
+)
+
+// Caps on what an entry carries, so a long log stays cheap to send.
+const (
+	maxOutput = 4 << 10
+	maxDetail = 8 << 10
+	maxLines  = 200
+)
+
+// Entry is one item in the conversation.
+type Entry struct {
+	ID    string    `json:"id"`
+	Kind  string    `json:"kind"`
+	At    time.Time `json:"at"`
+	Text  string    `json:"text,omitempty"`
+	Tool  *Tool     `json:"tool,omitempty"`
+	Todos []Todo    `json:"todos,omitempty"`
+}
+
+// Tool is a step: what it did, to what, and how it went.
+type Tool struct {
+	Name string `json:"name"` // the tool's own name
+	// Verb and Target say it in words: "Ran" `go test ./...`, "Edited"
+	// src/app.ts, "Read" README.md.
+	Verb   string `json:"verb"`
+	Target string `json:"target"`
+	// Detail is the change (a diff) or the input, Output what came back.
+	Detail  string `json:"detail,omitempty"`
+	Output  string `json:"output,omitempty"`
+	Added   int    `json:"added,omitempty"`
+	Removed int    `json:"removed,omitempty"`
+	Error   bool   `json:"error,omitempty"`
+	Done    bool   `json:"done"`
+}
+
+// Todo is one item on the agent's list.
+type Todo struct {
+	Text   string `json:"text"`
+	Status string `json:"status"` // pending, in_progress, completed
+}
+
+// Log is a conversation being read.
+type Log struct {
+	Entries []Entry
+	// Version changes whenever Entries do.
+	Version int
+	byID    map[string]int
+	n       int
+}
+
+// hidden are tools that would only repeat or clutter: tiny's own, whose
+// result shows elsewhere in the app (a question or permission card, a
+// shown file, the helper's title), and the CLI's tool loader.
+func hidden(name string) bool {
+	if name == "ToolSearch" {
+		return true
+	}
+	for _, t := range []string{"ask_human", "await_answer", "show_user", "set_title", "expose_port", "session_create", "enable_store"} {
+		if strings.HasSuffix(name, "__"+t) || name == t {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Log) add(e Entry) {
+	if l.byID == nil {
+		l.byID = map[string]int{}
+	}
+	l.n++
+	if e.ID == "" {
+		e.ID = fmt.Sprintf("e%d", l.n)
+	}
+	if i, ok := l.byID[e.ID]; ok {
+		l.Entries[i] = e
+	} else {
+		l.byID[e.ID] = len(l.Entries)
+		l.Entries = append(l.Entries, e)
+	}
+	l.Version++
+}
+
+// result folds a step's outcome into the step.
+func (l *Log) result(id, out string, isErr bool) {
+	i, ok := l.byID[id]
+	if !ok || l.Entries[i].Tool == nil {
+		return
+	}
+	t := *l.Entries[i].Tool
+	t.Output, t.Error, t.Done = capText(out, maxOutput), isErr || t.Error, true
+	if !t.Error && (t.Verb == verbEdited || t.Verb == verbWrote) {
+		t.Output = "" // "The file was updated." says nothing the diff doesn't
+	}
+	l.Entries[i].Tool = &t
+	l.Version++
+}
+
+// Feed reads one line of either log format.
+func (l *Log) Feed(line []byte) {
+	var head struct {
+		Type    string          `json:"type"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	if json.Unmarshal(line, &head) != nil {
+		return
+	}
+	if len(head.Payload) > 0 {
+		l.feedCodex(line)
+		return
+	}
+	l.feedClaude(line)
+}
+
+func capText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8Start(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n…"
+}
+
+func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
+
+func capLines(s string, n int) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) <= n {
+		return s
+	}
+	return strings.Join(lines[:n], "\n") + fmt.Sprintf("\n… %d more lines", len(lines)-n)
+}
+
+func parseTime(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, s)
+	return t
+}
+
+// diff shows a replacement as removed then added lines, and counts them.
+func diff(old, neu string) (string, int, int) {
+	var b strings.Builder
+	rm, add := 0, 0
+	if old != "" {
+		for ln := range strings.SplitSeq(strings.TrimSuffix(old, "\n"), "\n") {
+			b.WriteString("-" + ln + "\n")
+			rm++
+		}
+	}
+	if neu != "" {
+		for ln := range strings.SplitSeq(strings.TrimSuffix(neu, "\n"), "\n") {
+			b.WriteString("+" + ln + "\n")
+			add++
+		}
+	}
+	return capText(capLines(b.String(), maxLines), maxDetail), add, rm
+}
+
+func short(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len([]rune(s)) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
+}

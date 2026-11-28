@@ -26,6 +26,7 @@ import (
 	"github.com/tiny-systems/tiny/internal/kube"
 	"github.com/tiny-systems/tiny/internal/sessions"
 	"github.com/tiny-systems/tiny/internal/settings"
+	"github.com/tiny-systems/tiny/internal/transcript"
 	"github.com/tiny-systems/tiny/internal/workload"
 )
 
@@ -51,6 +52,14 @@ type (
 	// Federation is the Claude Console rule a namespace signs agents in
 	// with (SetFederation, FederationState). None of its IDs is a secret.
 	Federation = settings.Federation
+	// TranscriptChunk is part of an agent's own session log
+	// (Client.ReadTranscript); feed its lines to a TranscriptLog.
+	TranscriptChunk = sessions.TranscriptChunk
+	// TranscriptLog turns Claude Code or Codex session-log lines into a
+	// readable conversation, fed one line at a time.
+	TranscriptLog = transcript.Log
+	// TranscriptEntry is one item of it: a message, a reply, a step.
+	TranscriptEntry = transcript.Entry
 )
 
 // Egress modes, as Egress.Mode reports them and SetEgressMode takes them.
