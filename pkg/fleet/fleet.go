@@ -60,6 +60,9 @@ type (
 	TranscriptLog = transcript.Log
 	// TranscriptEntry is one item of it: a message, a reply, a step.
 	TranscriptEntry = transcript.Entry
+	// TranscriptUsage is how full the model's context is and what it has
+	// generated (TranscriptLog.Usage).
+	TranscriptUsage = transcript.Usage
 )
 
 // Egress modes, as Egress.Mode reports them and SetEgressMode takes them.

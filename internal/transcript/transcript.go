@@ -80,13 +80,50 @@ type Todo struct {
 	Status string `json:"status"` // pending, in_progress, completed
 }
 
+// Usage is how much of the model's memory (its context window) the
+// conversation fills, and what it has generated so far.
+type Usage struct {
+	// Model is the model's ID as the log names it.
+	Model string `json:"model,omitempty"`
+	// Context is the tokens the latest request carried: roughly what the
+	// conversation fills now.
+	Context int `json:"context"`
+	// Window is the model's context window when the log says (Codex
+	// does; Claude Code doesn't).
+	Window int `json:"window,omitempty"`
+	// Output is the tokens generated in the whole conversation.
+	Output int `json:"output"`
+}
+
 // Log is a conversation being read.
 type Log struct {
+	Usage   Usage
 	Entries []Entry
 	// Version changes whenever Entries do.
 	Version int
 	byID    map[string]int
 	n       int
+	// outByMsg is each Claude message's output tokens: a message split
+	// over several lines repeats its usage, and must count once.
+	outByMsg map[string]int
+}
+
+// claudeUsage records one assistant line's usage.
+func (l *Log) claudeUsage(msgID, model string, in, cacheNew, cacheRead, out int) {
+	if model != "" && model != "<synthetic>" {
+		l.Usage.Model = model
+	}
+	if ctx := in + cacheNew + cacheRead; ctx > 0 {
+		l.Usage.Context = ctx
+	}
+	if l.outByMsg == nil {
+		l.outByMsg = map[string]int{}
+	}
+	if prev := l.outByMsg[msgID]; out > prev {
+		l.Usage.Output += out - prev
+		l.outByMsg[msgID] = out
+	}
+	l.Version++
 }
 
 // hidden are tools that would only repeat or clutter: tiny's own, whose

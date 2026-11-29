@@ -19,7 +19,15 @@ type claudeLine struct {
 	IsSidechain bool   `json:"isSidechain"`
 	IsMeta      bool   `json:"isMeta"`
 	Message     struct {
+		ID      string          `json:"id"`
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
+		Usage   *struct {
+			Input     int `json:"input_tokens"`
+			CacheNew  int `json:"cache_creation_input_tokens"`
+			CacheRead int `json:"cache_read_input_tokens"`
+			Output    int `json:"output_tokens"`
+		} `json:"usage"`
 	} `json:"message"`
 }
 
@@ -49,6 +57,13 @@ func (l *Log) feedClaude(line []byte) {
 	case userRole, assistant:
 	default:
 		return
+	}
+	if u := c.Message.Usage; c.Type == assistant && u != nil {
+		id := c.Message.ID
+		if id == "" {
+			id = c.UUID
+		}
+		l.claudeUsage(id, c.Message.Model, u.Input, u.CacheNew, u.CacheRead, u.Output)
 	}
 	// A user message is a plain string or a list of blocks.
 	var s string

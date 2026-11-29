@@ -83,3 +83,22 @@ func TestCaps(t *testing.T) {
 		t.Errorf("cap: %d bytes", len(got))
 	}
 }
+
+func TestUsage(t *testing.T) {
+	l := feed(
+		`{"type":"assistant","uuid":"a1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":3,"cache_creation_input_tokens":1000,"cache_read_input_tokens":40000,"output_tokens":120},"content":[{"type":"text","text":"Hi"}]}}`,
+		`{"type":"assistant","uuid":"a2","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":3,"cache_creation_input_tokens":1000,"cache_read_input_tokens":40000,"output_tokens":120},"content":[{"type":"tool_use","id":"t","name":"Read","input":{}}]}}`,
+		`{"type":"assistant","uuid":"a3","message":{"id":"m2","model":"<synthetic>","usage":{"input_tokens":5,"cache_creation_input_tokens":200,"cache_read_input_tokens":41000,"output_tokens":30},"content":[{"type":"text","text":"Done"}]}}`,
+	)
+	if u := l.Usage; u.Model != "claude-opus-5-5" || u.Context != 41205 || u.Output != 150 || u.Window != 0 {
+		t.Errorf("claude usage: %+v", u)
+	}
+	c := feed(
+		`{"timestamp":"2026-11-28T10:00:00Z","type":"turn_context","payload":{"model":"gpt-5.4"}}`,
+		`{"timestamp":"2026-11-28T10:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":900},"last_token_usage":{"total_tokens":52000},"model_context_window":258400}}}`,
+		`{"timestamp":"2026-11-28T10:00:02Z","type":"event_msg","payload":{"type":"token_count","info":null}}`,
+	)
+	if u := c.Usage; u.Model != "gpt-5.4" || u.Context != 52000 || u.Window != 258400 || u.Output != 900 {
+		t.Errorf("codex usage: %+v", u)
+	}
+}

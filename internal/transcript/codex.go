@@ -27,6 +27,16 @@ type codexPayload struct {
 	Output    json.RawMessage `json:"output"`
 	ExitCode  *int            `json:"exit_code"`
 	Reason    string          `json:"reason"`
+	Model     string          `json:"model"`
+	Info      *struct {
+		Total struct {
+			Output int `json:"output_tokens"`
+		} `json:"total_token_usage"`
+		Last struct {
+			Total int `json:"total_tokens"`
+		} `json:"last_token_usage"`
+		Window int `json:"model_context_window"`
+	} `json:"info"`
 }
 
 func (l *Log) feedCodex(line []byte) {
@@ -36,7 +46,20 @@ func (l *Log) feedCodex(line []byte) {
 		return
 	}
 	at := parseTime(c.Timestamp)
+	if c.Type == "turn_context" && p.Model != "" {
+		l.Usage.Model = p.Model
+		l.Version++
+		return
+	}
 	switch c.Type + ":" + p.Type {
+	case "event_msg:token_count":
+		if p.Info != nil {
+			l.Usage.Context, l.Usage.Output = p.Info.Last.Total, p.Info.Total.Output
+			if p.Info.Window > 0 {
+				l.Usage.Window = p.Info.Window
+			}
+			l.Version++
+		}
 	case "event_msg:user_message":
 		if t := strings.TrimSpace(p.Message); people(t) {
 			l.add(Entry{Kind: KindYou, At: at, Text: t})
