@@ -64,6 +64,11 @@ type Problem struct {
 const (
 	gib               = 1 << 30
 	reasonPullBackOff = "ImagePullBackOff"
+	reasonCrashLoop   = "CrashLoopBackOff"
+	reasonPulling     = "Pulling"
+	containerAgent    = "agent"
+	initWorkspace     = "workspace-perms"
+	initInjectAgent   = "inject-agent"
 )
 
 // sessionPods lists the namespace's pods matching sel.
@@ -253,7 +258,7 @@ func podProblem(p *corev1.Pod) (Problem, bool) {
 		case reasonPullBackOff, "ErrImagePull", "InvalidImageName":
 			text := "Can't download its software (" + shortImage(s.Image) + ")"
 			return Problem{Pod: p.Name, Reason: w.Reason, Text: text}, true
-		case "CrashLoopBackOff":
+		case reasonCrashLoop:
 			return Problem{Pod: p.Name, Reason: w.Reason, Text: "Keeps crashing on start (" + s.Name + ")"}, true
 		case "CreateContainerConfigError", "CreateContainerError":
 			return Problem{Pod: p.Name, Reason: w.Reason, Text: "Can't be started: " + firstLine(w.Message)}, true
@@ -281,12 +286,12 @@ func podStage(p *corev1.Pod, events []corev1.Event) string {
 			last = e
 		}
 	}
-	if last != nil && last.Reason == "Pulling" {
+	if last != nil && last.Reason == reasonPulling {
 		return "Downloading its software (the first time takes a minute)"
 	}
 	for _, s := range p.Status.InitContainerStatuses {
 		if s.State.Running != nil {
-			if s.Name == "workspace-perms" {
+			if s.Name == initWorkspace {
 				return "Preparing the workspace"
 			}
 			return "Setting up the agent"
