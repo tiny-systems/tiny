@@ -135,8 +135,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if name := p.Labels[workload.SessionLabel]; name != "" {
-			// Prefer a running pod over a terminating corpse.
-			if cur, ok := live[name]; !ok || cur.DeletionTimestamp != nil {
+			if cur, ok := live[name]; !ok || betterPod(p, cur) {
 				live[name] = p
 			}
 		}
@@ -145,6 +144,28 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 	snap := join(sessions.Items, questions.Items, live, now)
 	s.fillCommandResults(ctx, snap.Rows, now)
 	return snap, nil
+}
+
+// betterPod says whether p describes the session better than cur. Old
+// pods linger: a terminating one during a rollout, and failed ones
+// (evicted after a full disk, say) until someone cleans them up. The
+// session is the pod that is still alive, and among those the newest.
+func betterPod(p, cur *corev1.Pod) bool {
+	if a, b := podRank(p), podRank(cur); a != b {
+		return a > b
+	}
+	return p.CreationTimestamp.After(cur.CreationTimestamp.Time)
+}
+
+func podRank(p *corev1.Pod) int {
+	switch {
+	case p.DeletionTimestamp != nil:
+		return 0
+	case p.Status.Phase == corev1.PodFailed || p.Status.Phase == corev1.PodSucceeded:
+		return 1
+	default:
+		return 2
+	}
 }
 
 // allContainerStatuses walks init and main containers as one list — the
