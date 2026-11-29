@@ -2,7 +2,6 @@ package fleet
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
@@ -63,19 +62,10 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	nodes := &corev1.NodeList{}
 	if err := c.Kube.Client.List(ctx, nodes); err == nil {
 		for _, n := range nodes.Items {
-			nh := NodeHealth{Name: n.Name, DiskFreeGB: -1, DiskTotalGB: -1}
-			for _, cond := range n.Status.Conditions {
-				on := cond.Status == corev1.ConditionTrue
-				switch cond.Type {
-				case corev1.NodeReady:
-					nh.Ready = on
-				case corev1.NodeDiskPressure:
-					nh.DiskPressure = on
-				case corev1.NodeMemoryPressure:
-					nh.MemoryPressure = on
-				}
+			nh := nodeHealth(n)
+			if sum, ok := c.nodeSummary(ctx, n.Name); ok {
+				nh.DiskFreeGB, nh.DiskTotalGB = sum.disk()
 			}
-			nh.DiskFreeGB, nh.DiskTotalGB = c.nodeDisk(ctx, n.Name)
 			h.Nodes = append(h.Nodes, nh)
 		}
 	}
@@ -102,32 +92,6 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 		h.SignIn = SignInNone
 	}
 	return h, nil
-}
-
-// nodeDisk reads the node filesystem's free and total gigabytes from the
-// kubelet's summary API, or -1, -1.
-func (c *Client) nodeDisk(ctx context.Context, node string) (free, total float64) {
-	rc, err := restClientFor(setGroupVersionV1(c.Kube.RESTConfig))
-	if err != nil {
-		return -1, -1
-	}
-	raw, err := rc.Get().AbsPath("/api/v1/nodes", node, "proxy", "stats", "summary").DoRaw(ctx)
-	if err != nil {
-		return -1, -1
-	}
-	var s struct {
-		Node struct {
-			FS struct {
-				Available *float64 `json:"availableBytes"`
-				Capacity  *float64 `json:"capacityBytes"`
-			} `json:"fs"`
-		} `json:"node"`
-	}
-	if json.Unmarshal(raw, &s) != nil || s.Node.FS.Available == nil || s.Node.FS.Capacity == nil {
-		return -1, -1
-	}
-	const gb = 1 << 30
-	return *s.Node.FS.Available / gb, *s.Node.FS.Capacity / gb
 }
 
 // UpgradeRuntime installs this module's runtime into the fleet's cluster
