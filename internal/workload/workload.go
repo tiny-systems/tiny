@@ -814,3 +814,40 @@ func blankCredentials(env []corev1.EnvVar) []corev1.EnvVar {
 	}
 	return env
 }
+
+// RefreshImages moves a paused session's default images to the ones this
+// client would give a new session, before it wakes. A helper keeps the
+// pod template it was created with, so one made by an early or dev build
+// sits on ":main" with PullAlways and downloads the whole agent image
+// again on nearly every wake, since main moves with every commit. Only
+// images from the default repos are touched, and only toward an
+// immutable tag: a dev client (":main") never rewrites a pinned helper,
+// and a custom image is left alone. Reports whether anything changed.
+func RefreshImages(want Images, pod *corev1.PodSpec) bool {
+	byRepo := map[string]string{defaultAgentRepo: want.Agent, defaultSidecarRepo: want.Sidecar, defaultWebRepo: want.Web}
+	changed := false
+	fix := func(cs []corev1.Container) {
+		for i := range cs {
+			c := &cs[i]
+			target, ok := byRepo[imageRepo(c.Image)]
+			if !ok || target == "" || target == c.Image || PullPolicyFor(target) != corev1.PullIfNotPresent {
+				continue
+			}
+			c.Image, c.ImagePullPolicy, changed = target, corev1.PullIfNotPresent, true
+		}
+	}
+	fix(pod.InitContainers)
+	fix(pod.Containers)
+	return changed
+}
+
+// imageRepo is an image reference without its tag or digest.
+func imageRepo(image string) string {
+	if i := strings.IndexByte(image, '@'); i >= 0 {
+		image = image[:i]
+	}
+	if i := strings.LastIndexByte(image, ':'); i >= 0 && !strings.Contains(image[i:], "/") {
+		image = image[:i]
+	}
+	return image
+}

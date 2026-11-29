@@ -514,6 +514,11 @@ func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) 
 			return err
 		}
 		dep.Spec.Replicas = &replicas
+		if replicas > 0 {
+			// Waking: move off a moving default tag onto this client's
+			// release, or the helper downloads the agent image again.
+			workload.RefreshImages(workload.ResolveImages(ctx, s.Kube.Client, s.Kube.Namespace), &dep.Spec.Template.Spec)
+		}
 		return s.Kube.Client.Update(ctx, dep)
 	})
 }

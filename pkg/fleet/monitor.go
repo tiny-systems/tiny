@@ -86,7 +86,8 @@ func (c *Client) Monitor(ctx context.Context) (Monitor, error) {
 			events = el.Items
 		}
 	}
-	live := map[string]string{} // pod -> session
+	live := map[string]string{}    // pod -> session
+	running := map[string]string{} // session -> pod, for the workspace size
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		session := p.Labels[workload.SessionLabel]
@@ -104,6 +105,9 @@ func (c *Client) Monitor(ctx context.Context) (Monitor, error) {
 			m.Problems = append(m.Problems, pr)
 		}
 		m.Helpers[session] = HelperUse{CPU: -1, MemGB: -1, DiskGB: -1, Stage: podStage(p, events)}
+		if p.Status.Phase == corev1.PodRunning {
+			running[session] = p.Name
+		}
 	}
 	slices.SortFunc(m.Problems, func(a, b Problem) int { return strings.Compare(a.Session, b.Session) })
 
@@ -128,6 +132,13 @@ func (c *Client) Monitor(ctx context.Context) (Monitor, error) {
 				}
 			}
 			m.Nodes = append(m.Nodes, u)
+		}
+	}
+	// Where the kubelet couldn't tell, measure the workspace itself.
+	for session, pod := range running {
+		if h := m.Helpers[session]; h.DiskGB < 0 {
+			h.DiskGB = c.workspaceSize(pod)
+			m.Helpers[session] = h
 		}
 	}
 	return m, nil

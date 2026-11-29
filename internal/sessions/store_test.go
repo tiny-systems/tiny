@@ -16,6 +16,7 @@ import (
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 	"github.com/tiny-systems/tiny/internal/kube"
+	"github.com/tiny-systems/tiny/internal/workload"
 )
 
 func runningPod(session string) *corev1.Pod {
@@ -270,10 +271,15 @@ func TestPauseResume(t *testing.T) {
 	one := int32(1)
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "root-agent"},
-		Spec:       appsv1.DeploymentSpec{Replicas: &one},
+		Spec: appsv1.DeploymentSpec{Replicas: &one, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+			Containers: []corev1.Container{{Name: agentContainer, Image: "ghcr.io/tiny-systems/agent:main", ImagePullPolicy: corev1.PullAlways}},
+		}}},
 	}
 	fc := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(&se, dep).Build()
 	s := &Store{Kube: &kube.Client{Client: fc, Namespace: "agents"}}
+	// A released client: waking moves the helper off ":main".
+	t.Cleanup(func() { workload.DefaultImageTag = "main" })
+	workload.SetDefaultImageTag("v0.19.15")
 
 	if err := s.Pause(t.Context(), "root"); err != nil {
 		t.Fatal(err)
@@ -295,6 +301,9 @@ func TestPauseResume(t *testing.T) {
 	_ = fc.Get(t.Context(), client.ObjectKey{Namespace: "agents", Name: "root-agent"}, &d)
 	if *d.Spec.Replicas != 1 {
 		t.Fatalf("after resume replicas = %d, want 1", *d.Spec.Replicas)
+	}
+	if c := d.Spec.Template.Spec.Containers[0]; c.Image != "ghcr.io/tiny-systems/agent:0.19.15" || c.ImagePullPolicy != corev1.PullIfNotPresent {
+		t.Fatalf("after resume agent = %s %s, want the release image, pulled if not present", c.Image, c.ImagePullPolicy)
 	}
 	_ = fc.Get(t.Context(), client.ObjectKey{Namespace: "agents", Name: "root"}, &got)
 	if got.Annotations[PausedAnnotation] == trueWord {
