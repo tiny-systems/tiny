@@ -49,6 +49,9 @@ type (
 	Egress = sessions.Egress
 	// Refusal is one host the allow-list turned away.
 	Refusal = sessions.Refusal
+	// FileEntry is one item of a folder in a session's workspace
+	// (Client.ListFiles).
+	FileEntry = sessions.FileEntry
 	// Federation is the Claude Console rule a namespace signs agents in
 	// with (SetFederation, FederationState). None of its IDs is a secret.
 	Federation = settings.Federation
@@ -115,6 +118,11 @@ func Connect(kubeContext, namespace string) (*Client, error) {
 
 // WorkspaceSummary is what a helper's project holds; see Client.SummarizeWorkspace.
 type WorkspaceSummary = sessions.WorkspaceSummary
+
+// WorkspacePath is the absolute path in a session's container of a
+// folder or file under /workspace ("repo/src/main.go"), refused outside
+// the folders ListFiles may browse (project, uploads, outbox).
+func WorkspacePath(rel string) (string, error) { return sessions.WorkspacePath(rel) }
 
 // CopyWorkspace streams a session's workspace (project, .git, uncommitted
 // changes, conversation, outbox) from one fleet's pod into a waiting

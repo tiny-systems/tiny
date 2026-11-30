@@ -5,6 +5,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
@@ -117,5 +118,24 @@ func TestCleanUpDeletesOnlyFailedSessionPods(t *testing.T) {
 	}
 	if names["fern-old"] || names["tiny-web"] || !names["fern-a"] || !names["fern-b"] || !names["by-hand"] {
 		t.Fatalf("left %v", names)
+	}
+}
+
+func TestAgentSizeReadsTheAgentContainer(t *testing.T) {
+	q := resource.MustParse
+	p := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{
+		{Name: "controller", Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: q("1")}}},
+		{Name: "agent", Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: q("2"), corev1.ResourceMemory: q("4Gi")},
+			Limits:   corev1.ResourceList{corev1.ResourceMemory: q("4Gi")},
+		}},
+	}}}
+	if cpu, mem := agentSize(p); cpu != 2 || mem != 4 {
+		t.Fatalf("agentSize = %v cores, %v GB; want 2, 4", cpu, mem)
+	}
+	bare := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "agent"}}}}
+	if cpu, mem := agentSize(bare); cpu != 0 || mem != 0 {
+		t.Fatalf("no size = %v, %v; want 0, 0", cpu, mem)
 	}
 }

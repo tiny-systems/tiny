@@ -330,24 +330,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 		envSecret = ""
 	}
 
-	// The agent container's resources, when the session asks for them.
-	var resources corev1.ResourceRequirements
-	if res := s.Spec.Resources; res != nil {
-		resources.Requests = corev1.ResourceList{}
-		if res.CPU != "" {
-			if q, err := resource.ParseQuantity(res.CPU); err == nil {
-				resources.Requests[corev1.ResourceCPU] = q
-			}
-		}
-		if res.Memory != "" {
-			if q, err := resource.ParseQuantity(res.Memory); err == nil {
-				resources.Requests[corev1.ResourceMemory] = q
-				// Memory is also the limit: a runaway build OOMs its own
-				// session, not the node.
-				resources.Limits = corev1.ResourceList{corev1.ResourceMemory: q}
-			}
-		}
-	}
+	resources := AgentResources(s.Spec.Resources)
 	labels := map[string]string{
 		SessionLabel: s.Name,
 		appLabel:     sessionApp,
@@ -911,4 +894,27 @@ func imageRepo(image string) string {
 		image = image[:i]
 	}
 	return image
+}
+
+// AgentResources is the agent container's resources for a session's
+// size: CPU and memory requested, and memory also the limit, so a runaway
+// build OOMs its own session, not the node. Nil asks for nothing.
+func AgentResources(res *agentsv1.SessionResources) corev1.ResourceRequirements {
+	var out corev1.ResourceRequirements
+	if res == nil {
+		return out
+	}
+	out.Requests = corev1.ResourceList{}
+	if res.CPU != "" {
+		if q, err := resource.ParseQuantity(res.CPU); err == nil {
+			out.Requests[corev1.ResourceCPU] = q
+		}
+	}
+	if res.Memory != "" {
+		if q, err := resource.ParseQuantity(res.Memory); err == nil {
+			out.Requests[corev1.ResourceMemory] = q
+			out.Limits = corev1.ResourceList{corev1.ResourceMemory: q}
+		}
+	}
+	return out
 }

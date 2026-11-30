@@ -46,6 +46,11 @@ type HelperUse struct {
 	CPU    float64 `json:"cpu"`    // cores, -1 when unknown
 	MemGB  float64 `json:"memGB"`  // -1 when unknown
 	DiskGB float64 `json:"diskGB"` // workspace used, -1 when unknown
+	// CPUSize and MemSizeGB are the size it was given: the cores its
+	// agent requests and the memory it may use. 0 when it asked for none
+	// and takes what the machine has free.
+	CPUSize   float64 `json:"cpuSize"`
+	MemSizeGB float64 `json:"memSizeGB"`
 	// Stage says what a starting helper waits on ("Downloading the
 	// helper's software"); empty once it runs.
 	Stage string `json:"stage,omitempty"`
@@ -109,7 +114,9 @@ func (c *Client) Monitor(ctx context.Context) (Monitor, error) {
 			pr.Session = session
 			m.Problems = append(m.Problems, pr)
 		}
-		m.Helpers[session] = HelperUse{CPU: -1, MemGB: -1, DiskGB: -1, Stage: podStage(p, events)}
+		cpuSize, memSize := agentSize(p)
+		m.Helpers[session] = HelperUse{CPU: -1, MemGB: -1, DiskGB: -1,
+			CPUSize: cpuSize, MemSizeGB: memSize, Stage: podStage(p, events)}
 		if p.Status.Phase == corev1.PodRunning {
 			running[session] = p.Name
 		}
@@ -408,4 +415,23 @@ func (c *Client) nodeSummary(ctx context.Context, node string) (summary, bool) {
 		return s, false
 	}
 	return s, true
+}
+
+// agentSize is the CPU cores and memory (GB) a pod's agent container was
+// given: its CPU request, and its memory limit (or request).
+func agentSize(p *corev1.Pod) (cpu, memGB float64) {
+	for _, c := range p.Spec.Containers {
+		if c.Name != containerAgent {
+			continue
+		}
+		if q, ok := c.Resources.Requests[corev1.ResourceCPU]; ok {
+			cpu = q.AsApproximateFloat64()
+		}
+		if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok {
+			memGB = q.AsApproximateFloat64() / gib
+		} else if q, ok := c.Resources.Requests[corev1.ResourceMemory]; ok {
+			memGB = q.AsApproximateFloat64() / gib
+		}
+	}
+	return cpu, memGB
 }
