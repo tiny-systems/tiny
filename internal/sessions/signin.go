@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,15 @@ var SignInHosts = map[string][]string{
 	// Gemini CLI also sets up its Code Assist account during login and
 	// dies when that is refused.
 	workload.AgentGemini: {"oauth2.googleapis.com", "cloudcode-pa.googleapis.com"},
+}
+
+// signInPages are the hosts an agent's sign-in page may be on. The URL
+// comes out of the pod, so it is checked before anything opens it: a
+// tampered image must not be able to send the person to a look-alike.
+var signInPages = map[string][]string{
+	workload.AgentClaude: {"claude.com", "claude.ai", "platform.claude.com", "console.anthropic.com"},
+	workload.AgentCodex:  {"auth.openai.com"},
+	workload.AgentGemini: {"accounts.google.com"},
 }
 
 // signInKeys is where each agent's login lands in the agent credentials
@@ -127,7 +137,7 @@ func (s *Store) SignIn(ctx context.Context, agent string, o SignInOpts) (key, va
 			[]string{"sh", "-c", workload.SignInScript, "signin", agent, port}, nil, pw, io.Discard)
 		_ = pw.Close()
 	}()
-	value, err = s.followSignIn(ctx, name, pr, o.Open, func() { step(SignInWaiting) })
+	value, err = s.followSignIn(ctx, name, agent, pr, o.Open, func() { step(SignInWaiting) })
 	if err != nil {
 		cancel()
 		if execErr := <-execDone; value == "" && ctx.Err() == nil && execErr != nil && !errors.Is(err, errSignInEnded) {
@@ -142,13 +152,16 @@ var errSignInEnded = errors.New("the sign-in ended without a credential")
 
 // followSignIn reads the script's protocol: forward the callback port and
 // open the page when the URL arrives, return the credential.
-func (s *Store) followSignIn(ctx context.Context, pod string, r io.Reader, open func(string) error, waiting func()) (string, error) {
+func (s *Store) followSignIn(ctx context.Context, pod, agent string, r io.Reader, open func(string) error, waiting func()) (string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
 		tag, rest, _ := strings.Cut(sc.Text(), " ")
 		switch tag {
 		case "TINY_SIGNIN_URL":
+			if err := signInPage(agent, rest); err != nil {
+				return "", err
+			}
 			p, err := callbackPort(rest)
 			if err != nil {
 				return "", err
@@ -174,6 +187,19 @@ func (s *Store) followSignIn(ctx context.Context, pod string, r io.Reader, open 
 		return "", err
 	}
 	return "", errSignInEnded
+}
+
+// signInPage refuses a sign-in URL that isn't https on one of the
+// agent's own sign-in hosts.
+func signInPage(agent, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return errors.New("the sign-in page address isn't a plain https link")
+	}
+	if slices.Contains(signInPages[agent], u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("the sign-in page is on %s, which isn't %s's", u.Hostname(), agent)
 }
 
 // callbackPort is the loopback port a sign-in URL redirects to.

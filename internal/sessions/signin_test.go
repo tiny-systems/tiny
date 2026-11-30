@@ -38,7 +38,7 @@ func TestCallbackPort(t *testing.T) {
 func TestFollowSignInReturnsTheCredential(t *testing.T) {
 	cred := `{"tokens":{"refresh_token":"r"}}`
 	in := "noise from the cli\nTINY_SIGNIN_CREDENTIAL " + base64.StdEncoding.EncodeToString([]byte(cred)) + "\n"
-	got, err := (&Store{}).followSignIn(context.Background(), "p", strings.NewReader(in),
+	got, err := (&Store{}).followSignIn(context.Background(), "p", "codex", strings.NewReader(in),
 		func(string) error { t.Fatal("no URL was sent"); return nil }, func() {})
 	if err != nil || got != cred {
 		t.Fatalf("got %q, %v", got, err)
@@ -47,14 +47,14 @@ func TestFollowSignInReturnsTheCredential(t *testing.T) {
 
 func TestFollowSignInReportsWhyItFailed(t *testing.T) {
 	in := "TINY_SIGNIN_FAILED Sign-in failed: access_denied\n"
-	_, err := (&Store{}).followSignIn(context.Background(), "p", strings.NewReader(in), nil, func() {})
+	_, err := (&Store{}).followSignIn(context.Background(), "p", "codex", strings.NewReader(in), nil, func() {})
 	if !errors.Is(err, errSignInEnded) || !strings.Contains(err.Error(), "access_denied") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := (&Store{}).followSignIn(context.Background(), "p", strings.NewReader("TINY_SIGNIN_CREDENTIAL\n"), nil, func() {}); err == nil {
+	if _, err := (&Store{}).followSignIn(context.Background(), "p", "codex", strings.NewReader("TINY_SIGNIN_CREDENTIAL\n"), nil, func() {}); err == nil {
 		t.Fatal("an empty credential must not pass")
 	}
-	if _, err := (&Store{}).followSignIn(context.Background(), "p", strings.NewReader(""), nil, func() {}); !errors.Is(err, errSignInEnded) {
+	if _, err := (&Store{}).followSignIn(context.Background(), "p", "codex", strings.NewReader(""), nil, func() {}); !errors.Is(err, errSignInEnded) {
 		t.Fatalf("a stream that just ends: %v", err)
 	}
 }
@@ -82,5 +82,33 @@ func TestSignInRefusesHostsTheAllowListBlocks(t *testing.T) {
 	}
 	if _, _, err := s.SignIn(context.Background(), "aider", SignInOpts{}); err == nil {
 		t.Fatal("an unknown agent must be refused")
+	}
+}
+
+// The URL comes from the pod, so only the agent's own sign-in page opens.
+func TestSignInPageOnlyTheAgentsOwn(t *testing.T) {
+	for _, c := range []struct {
+		agent, url string
+		ok         bool
+	}{
+		{workload.AgentGemini, "https://accounts.google.com/o/oauth2/v2/auth?x=1", true},
+		{workload.AgentCodex, "https://auth.openai.com/oauth/authorize?x=1", true},
+		{workload.AgentClaude, "https://claude.com/cai/oauth/authorize?code=true", true},
+		{workload.AgentGemini, "http://accounts.google.com/o/oauth2/v2/auth", false},
+		{workload.AgentGemini, "https://accounts.google.com.evil.example/", false},
+		{workload.AgentGemini, "https://auth.openai.com/oauth/authorize", false},
+		{workload.AgentCodex, "https://user@auth.openai.com/", false},
+		{workload.AgentCodex, "file:///etc/passwd", false},
+	} {
+		if err := signInPage(c.agent, c.url); (err == nil) != c.ok {
+			t.Errorf("%s %s: err = %v", c.agent, c.url, err)
+		}
+	}
+	// A refused page never reaches Open.
+	in := "TINY_SIGNIN_URL https://evil.example/?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2F\n"
+	_, err := (&Store{}).followSignIn(context.Background(), "p", workload.AgentCodex, strings.NewReader(in),
+		func(string) error { t.Fatal("opened a foreign page"); return nil }, func() {})
+	if err == nil {
+		t.Fatal("want a refusal")
 	}
 }
