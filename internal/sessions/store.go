@@ -64,6 +64,7 @@ type Row struct {
 	Mem      string
 	Message  string // status.message — why a session is stuck, when it is
 	Task     string
+	Agent    string // claude, codex, gemini, command ("" is claude)
 	Pod      string
 	Age      time.Duration
 	Question *agentsv1.Question // open (unanswered) question, newest wins
@@ -267,6 +268,7 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 			Shown:    se.Status.Shown,
 			Paused:   se.Annotations[PausedAnnotation] == trueWord,
 			Command:  se.Spec.Agent == commandAgent,
+			Agent:    se.Spec.Agent,
 		})
 	}
 	// Creation order, oldest first: rows never jump when a question arrives

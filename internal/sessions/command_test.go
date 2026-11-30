@@ -160,3 +160,18 @@ func TestJoinMarksCommandSessions(t *testing.T) {
 		t.Fatalf("command flags = %v", got)
 	}
 }
+
+func TestJoinCarriesTheAgent(t *testing.T) {
+	now := time.Now()
+	cx := session("cx", "", time.Minute, now)
+	cx.Spec.Agent = "codex"
+	cl := session("cl", "", time.Minute, now)
+	snap := join([]agentsv1.Session{cx, cl}, nil, map[string]*corev1.Pod{}, now)
+	got := map[string]string{}
+	for _, r := range snap.Rows {
+		got[r.Name] = r.Agent
+	}
+	if got["cx"] != "codex" || got["cl"] != "" {
+		t.Fatalf("agents = %v", got)
+	}
+}

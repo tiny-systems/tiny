@@ -6,6 +6,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/tiny-systems/tiny/internal/workload"
 )
 
 // workspaceLeftBehind is what a move never carries: the garden's own
@@ -108,7 +110,7 @@ func (s *Store) LatestConversation(ctx context.Context, pod, agent string) (stri
 	switch agent {
 	case "", "claude":
 		cmd = "ls -t /workspace/.claude/projects/-workspace-repo/*.jsonl 2>/dev/null | head -n 1"
-	case "codex":
+	case workload.AgentCodex:
 		cmd = "find /workspace/.codex/sessions -name 'rollout-*.jsonl' -printf '%T@ %p\\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2-"
 	default:
 		return "", fmt.Errorf("%s conversations can't be moved yet", agent)
