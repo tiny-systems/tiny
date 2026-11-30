@@ -350,7 +350,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 	}
 	labels := map[string]string{
 		SessionLabel: s.Name,
-		appLabel:     "tiny-session",
+		appLabel:     sessionApp,
 	}
 	podSpec := corev1.PodSpec{
 		// The workspace survives; pods and containers are disposable. A
@@ -455,16 +455,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 					{Name: "TINY_MODEL", Value: s.Spec.Model},
 					{Name: "TINY_SESSION_NAME", Value: s.Name},
 					{Name: "TINY_REGISTRY", Value: registryEnv},
-					// Both spellings: tooling is inconsistent about case, and
-					// NO_PROXY keeps in-namespace traffic (the artifact store,
-					// another session's exposed port) off the proxy.
-					{Name: "HTTPS_PROXY", Value: proxyEnv},
-					{Name: "https_proxy", Value: proxyEnv},
-					{Name: "HTTP_PROXY", Value: proxyEnv},
-					{Name: "http_proxy", Value: proxyEnv},
-					{Name: "NO_PROXY", Value: noProxyList(proxyEnv, proxyIP)},
-					{Name: "no_proxy", Value: noProxyList(proxyEnv, proxyIP)},
-				}, append(mcpEnv(s.Spec.MCPServers), otherAgentsBlanked(s, command)...)...),
+				}, append(append(proxyVars(proxyEnv, proxyIP), mcpEnv(s.Spec.MCPServers)...), otherAgentsBlanked(s, command)...)...),
 				VolumeMounts: agentMounts(workspace, tinyHome, envSecret),
 			},
 			{
@@ -695,6 +686,22 @@ func serviceIP(ctx context.Context, c client.Client, ns, name string) (string, e
 //
 // The CIDRs are for Go-based tooling, which understands them in
 // NO_PROXY. curl does not, which is the other reason the names are here.
+// proxyVars points a container at the egress proxy. Both spellings:
+// tooling is inconsistent about case, and NO_PROXY keeps in-namespace
+// traffic (the artifact store, another session's exposed port) off the
+// proxy. Empty values when there is no proxy, so the names stay set.
+func proxyVars(proxyEnv, proxyIP string) []corev1.EnvVar {
+	noProxy := noProxyList(proxyEnv, proxyIP)
+	return []corev1.EnvVar{
+		{Name: "HTTPS_PROXY", Value: proxyEnv},
+		{Name: "https_proxy", Value: proxyEnv},
+		{Name: "HTTP_PROXY", Value: proxyEnv},
+		{Name: "http_proxy", Value: proxyEnv},
+		{Name: "NO_PROXY", Value: noProxy},
+		{Name: "no_proxy", Value: noProxy},
+	}
+}
+
 func noProxyList(proxyEnv, proxyIP string) string {
 	if proxyEnv == "" {
 		return ""

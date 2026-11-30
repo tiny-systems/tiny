@@ -63,6 +63,14 @@ type (
 	// TranscriptUsage is how full the model's context is and what it has
 	// generated (TranscriptLog.Usage).
 	TranscriptUsage = transcript.Usage
+	// SignInOpts are Client.SignIn's callbacks: where to open the sign-in
+	// page, and which stage it is at.
+	SignInOpts = sessions.SignInOpts
+	// SignInStep is a stage of Client.SignIn.
+	SignInStep = sessions.SignInStep
+	// MissingHostsError is Client.SignIn refusing because the allow-list
+	// would block the login; Hosts are what to allow.
+	MissingHostsError = sessions.MissingHostsError
 )
 
 // Egress modes, as Egress.Mode reports them and SetEgressMode takes them.
@@ -70,6 +78,12 @@ const (
 	EgressOpen      = sessions.EgressOpen
 	EgressFenced    = sessions.EgressFenced
 	EgressAllowList = sessions.EgressAllowList
+)
+
+// SignIn stages.
+const (
+	SignInStarting = sessions.SignInStarting
+	SignInWaiting  = sessions.SignInWaiting
 )
 
 // ErrNoProxy means the allow-list proxy is not running, so there are no
@@ -83,7 +97,7 @@ const ShellContainer = sessions.ShellContainer
 // Client acts on one namespace of one cluster, with the caller's own
 // kubeconfig credentials. Its methods are the CLI's: Load, Answer, Pause,
 // Resume, Create, Delete, AttachStream, ShellStream, Footprint, FilePatch,
-// UploadFile, PullTree and the rest of the session store.
+// UploadFile, PullTree, SignIn and the rest of the session store.
 type Client struct {
 	*sessions.Store
 }

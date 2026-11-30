@@ -74,6 +74,8 @@ chatgpt.com
 generativelanguage.googleapis.com
 cloudcode-pa.googleapis.com
 oauth2.googleapis.com
+# Where claude setup-token trades a sign-in for a token.
+platform.claude.com
 
 # Source and packages.
 github.com

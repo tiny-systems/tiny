@@ -1,0 +1,301 @@
+package sessions
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/tools/portforward"
+	"k8s.io/client-go/transport/spdy"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/tiny-systems/tiny/internal/egressproxy"
+	"github.com/tiny-systems/tiny/internal/workload"
+)
+
+// SignInHosts are the hosts an agent's login talks to from inside the
+// garden. The browser side (accounts.google.com and the like) runs on
+// the person's own machine and needs nothing here.
+var SignInHosts = map[string][]string{
+	workload.AgentClaude: {"platform.claude.com"},
+	workload.AgentCodex:  {"auth.openai.com"},
+	workload.AgentGemini: {"oauth2.googleapis.com"},
+}
+
+// signInKeys is where each agent's login lands in the agent credentials
+// Secret.
+var signInKeys = map[string]string{
+	workload.AgentClaude: "CLAUDE_CODE_OAUTH_TOKEN",
+	workload.AgentCodex:  "TINY_CODEX_AUTH_JSON",
+	workload.AgentGemini: "TINY_GEMINI_OAUTH_JSON",
+}
+
+// MissingHostsError means the allow-list would refuse the login. Hosts
+// are what to allow.
+type MissingHostsError struct{ Hosts []string }
+
+func (e *MissingHostsError) Error() string {
+	return "the allow-list refuses " + strings.Join(e.Hosts, ", ") + ", which the sign-in needs"
+}
+
+// SignInStep is a stage SignIn reports while it works.
+type SignInStep string
+
+// SignIn stages, in order.
+const (
+	SignInStarting SignInStep = "starting" // the sign-in pod is starting
+	SignInWaiting  SignInStep = "waiting"  // the sign-in page is open
+)
+
+// SignInOpts are SignIn's callbacks. Open is required.
+type SignInOpts struct {
+	// Open shows the person the page to sign in at. Its callback comes
+	// back to a port on this machine, forwarded into the pod.
+	Open func(url string) error
+	// Step, when set, hears each stage.
+	Step func(SignInStep)
+}
+
+// SignIn runs an agent's own login (claude setup-token, codex login,
+// gemini's Google sign-in) in a short-lived pod in the namespace, so
+// nothing has to be installed where the caller runs. It returns the
+// Secret key and value the login produced; the caller stores them. The
+// pod is deleted before SignIn returns.
+func (s *Store) SignIn(ctx context.Context, agent string, o SignInOpts) (key, value string, err error) {
+	key, ok := signInKeys[agent]
+	if !ok {
+		return "", "", fmt.Errorf("no sign-in for agent %q", agent)
+	}
+	if err := s.signInHostsAllowed(ctx, agent); err != nil {
+		return "", "", err
+	}
+	step := func(st SignInStep) {
+		if o.Step != nil {
+			o.Step(st)
+		}
+	}
+	step(SignInStarting)
+	name := "tiny-signin-" + agent + "-" + randSuffix()
+	pod, err := workload.SignInPod(ctx, s.Kube.Client, s.Kube.Namespace, name, agent)
+	if err != nil {
+		return "", "", err
+	}
+	if err := s.Kube.Client.Create(ctx, pod); err != nil {
+		return "", "", fmt.Errorf("start the sign-in pod: %w", err)
+	}
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = s.Kube.Client.Delete(dctx, pod)
+	}()
+	if err := s.waitRunning(ctx, name); err != nil {
+		return "", "", err
+	}
+
+	// Gemini takes its callback port from us; the others choose their own
+	// and we read it off the URL.
+	port := ""
+	if agent == workload.AgentGemini {
+		p, err := freePort()
+		if err != nil {
+			return "", "", err
+		}
+		port = strconv.Itoa(p)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pr, pw := io.Pipe()
+	execDone := make(chan error, 1)
+	go func() {
+		execDone <- s.execStream(ctx, name, workload.SignInContainer,
+			[]string{"sh", "-c", workload.SignInScript, "signin", agent, port}, nil, pw, io.Discard)
+		_ = pw.Close()
+	}()
+	value, err = s.followSignIn(ctx, name, pr, o.Open, func() { step(SignInWaiting) })
+	if err != nil {
+		cancel()
+		if execErr := <-execDone; value == "" && ctx.Err() == nil && execErr != nil && !errors.Is(err, errSignInEnded) {
+			return "", "", fmt.Errorf("%w (%v)", err, execErr)
+		}
+		return "", "", err
+	}
+	return key, value, nil
+}
+
+var errSignInEnded = errors.New("the sign-in ended without a credential")
+
+// followSignIn reads the script's protocol: forward the callback port and
+// open the page when the URL arrives, return the credential.
+func (s *Store) followSignIn(ctx context.Context, pod string, r io.Reader, open func(string) error, waiting func()) (string, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	for sc.Scan() {
+		tag, rest, _ := strings.Cut(sc.Text(), " ")
+		switch tag {
+		case "TINY_SIGNIN_URL":
+			p, err := callbackPort(rest)
+			if err != nil {
+				return "", err
+			}
+			if err := s.forwardPort(ctx, pod, p); err != nil {
+				return "", err
+			}
+			if err := open(rest); err != nil {
+				return "", fmt.Errorf("open the sign-in page: %w", err)
+			}
+			waiting()
+		case "TINY_SIGNIN_CREDENTIAL":
+			raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rest))
+			if err != nil || len(raw) == 0 {
+				return "", errors.New("the sign-in produced an unreadable credential")
+			}
+			return string(raw), nil
+		case "TINY_SIGNIN_FAILED":
+			return "", fmt.Errorf("%w: %s", errSignInEnded, strings.TrimSpace(rest))
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return "", errSignInEnded
+}
+
+// callbackPort is the loopback port a sign-in URL redirects to.
+func callbackPort(raw string) (int, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return 0, fmt.Errorf("unreadable sign-in URL: %w", err)
+	}
+	cb, err := url.Parse(u.Query().Get("redirect_uri"))
+	if err != nil || cb.Port() == "" {
+		return 0, errors.New("the sign-in URL has no local callback")
+	}
+	switch cb.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return 0, fmt.Errorf("the sign-in calls back to %s, not this machine", cb.Hostname())
+	}
+	return strconv.Atoi(cb.Port())
+}
+
+// forwardPort forwards a local port to the same port in the pod, on both
+// loopback families: browsers resolve "localhost" either way. It runs
+// until ctx ends.
+func (s *Store) forwardPort(ctx context.Context, pod string, port int) error {
+	cfg := setGroupVersion(s.Kube.RESTConfig)
+	rc, err := restClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	transport, upgrader, err := spdy.RoundTripperFor(cfg)
+	if err != nil {
+		return err
+	}
+	req := rc.Post().Resource("pods").Namespace(s.Kube.Namespace).Name(pod).SubResource("portforward")
+	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport}, http.MethodPost, req.URL())
+	stop, ready := make(chan struct{}), make(chan struct{})
+	pf, err := portforward.NewOnAddresses(dialer, []string{"localhost"},
+		[]string{fmt.Sprintf("%d:%d", port, port)}, stop, ready, io.Discard, io.Discard)
+	if err != nil {
+		return err
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- pf.ForwardPorts() }()
+	select {
+	case <-ready:
+	case err := <-failed:
+		return fmt.Errorf("port %d on this machine is busy, so the sign-in cannot come back to it: %w", port, err)
+	case <-ctx.Done():
+		close(stop)
+		return ctx.Err()
+	}
+	go func() { <-ctx.Done(); close(stop) }()
+	return nil
+}
+
+func (s *Store) waitRunning(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	for {
+		pod := &corev1.Pod{}
+		err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, pod)
+		switch {
+		case err != nil && !apierrors.IsNotFound(err):
+			return err
+		case err == nil && pod.Status.Phase == corev1.PodRunning:
+			return nil
+		case err == nil && (pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded):
+			return fmt.Errorf("the sign-in pod stopped (%s)", pod.Status.Phase)
+		case err == nil:
+			if why := waitingReason(pod); why != "" {
+				return fmt.Errorf("the sign-in pod cannot start: %s", why)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("the sign-in pod did not start in five minutes")
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// waitingReason names a start failure that will not fix itself.
+func waitingReason(p *corev1.Pod) string {
+	for _, cs := range p.Status.ContainerStatuses {
+		if w := cs.State.Waiting; w != nil {
+			switch w.Reason {
+			case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError":
+				return w.Reason + ": " + w.Message
+			}
+		}
+	}
+	return ""
+}
+
+// signInHostsAllowed refuses up front when the allow-list would block
+// the login's own traffic, naming the hosts.
+func (s *Store) signInHostsAllowed(ctx context.Context, agent string) error {
+	eg, err := s.EgressState(ctx)
+	if err != nil || eg.Mode != EgressAllowList {
+		return nil //nolint:nilerr // no readable allow-list means nothing to refuse up front
+	}
+	rules := egressproxy.NewRules(eg.Hosts)
+	var missing []string
+	for _, h := range SignInHosts[agent] {
+		if !rules.Allows(h) {
+			missing = append(missing, h)
+		}
+	}
+	if len(missing) > 0 {
+		return &MissingHostsError{Hosts: missing}
+	}
+	return nil
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+func randSuffix() string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
