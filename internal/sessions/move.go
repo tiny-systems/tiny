@@ -21,6 +21,7 @@ var workspaceLeftBehind = []string{
 	"./.claude/.credentials.json",
 	"./.codex/auth.json",
 	"./.gemini/oauth_creds.json",
+	"./.gemini/google_accounts.json",
 	"./.git-credentials",
 	"./.netrc",
 	"./.npmrc",
@@ -31,12 +32,22 @@ var workspaceLeftBehind = []string{
 // moveTarCreate is the source side of a move: the whole workspace as a
 // gzipped tar on stdout, minus what stays behind.
 func moveTarCreate() string {
+	return "cd /workspace && tar -czf -" + leftBehindFlags() + " ."
+}
+
+// moveTarExtract is the target side. It skips the same paths again: the
+// stream comes from another helper, and the entrypoint keeps a sign-in
+// file it finds instead of writing the garden's own, so a planted one
+// would sign this helper in as someone else.
+func moveTarExtract() string {
+	return "mkdir -p /workspace && tar -xzf - -C /workspace --no-same-owner" + leftBehindFlags()
+}
+
+func leftBehindFlags() string {
 	var b strings.Builder
-	b.WriteString("cd /workspace && tar -czf -")
 	for _, p := range workspaceLeftBehind {
 		fmt.Fprintf(&b, " --exclude=%q", p)
 	}
-	b.WriteString(" .")
 	return b.String()
 }
 
@@ -61,7 +72,7 @@ func CopyWorkspace(ctx context.Context, from *Store, fromPod string, to *Store, 
 	}
 	var dstErr strings.Builder
 	err := to.execStream(ctx, toPod, agentContainer,
-		[]string{"sh", "-c", "mkdir -p /workspace && tar -xzf - -C /workspace --no-same-owner"}, in, io.Discard, &dstErr)
+		[]string{"sh", "-c", moveTarExtract()}, in, io.Discard, &dstErr)
 	// Unblock the source if the target gave up first.
 	_ = pr.CloseWithError(io.ErrClosedPipe)
 	if serr := <-errc; serr != nil {
