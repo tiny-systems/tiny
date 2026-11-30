@@ -127,7 +127,7 @@ func TestSessionHoldsOnlyItsOwnAgentsCredentials(t *testing.T) {
 	gemini := testSession("g1")
 	gemini.Spec.Agent = AgentGemini
 	b = blanked(gemini)
-	if b["TINY_GEMINI_OAUTH_JSON"] || b["GEMINI_API_KEY"] || !b["CLAUDE_CODE_OAUTH_TOKEN"] || !b["OPENAI_API_KEY"] {
+	if b["TINY_GEMINI_OAUTH_JSON"] || b["GEMINI_API_KEY"] || !b["CLAUDE_CODE_OAUTH_TOKEN"] || !b["ANTHROPIC_AUTH_TOKEN"] || !b["OPENAI_API_KEY"] {
 		t.Fatalf("gemini session blanks %v", b)
 	}
 }

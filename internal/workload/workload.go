@@ -757,7 +757,7 @@ func sessionModelAuth(pod *corev1.PodSpec, s *agentsv1.Session, command bool, cf
 // Claude session never holds the Google or ChatGPT login, and so on. The
 // entrypoint unsets the blanks.
 var agentCredentials = map[string][]string{
-	AgentClaude: {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
+	AgentClaude: {envOAuthToken, envAPIKey, envAuthToken},
 	AgentCodex:  {"TINY_CODEX_AUTH_JSON", "OPENAI_API_KEY"},
 	AgentGemini: {"TINY_GEMINI_OAUTH_JSON", "GEMINI_API_KEY"},
 }
