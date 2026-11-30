@@ -113,6 +113,9 @@ func Connect(kubeContext, namespace string) (*Client, error) {
 	return &Client{Store: &sessions.Store{Kube: k}}, nil
 }
 
+// WorkspaceSummary is what a helper's project holds; see Client.SummarizeWorkspace.
+type WorkspaceSummary = sessions.WorkspaceSummary
+
 // CopyWorkspace streams a session's workspace (project, .git, uncommitted
 // changes, conversation, outbox) from one fleet's pod into a waiting
 // handoff session's pod in another, never onto this computer's disk. The
