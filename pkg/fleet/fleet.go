@@ -113,6 +113,15 @@ func Connect(kubeContext, namespace string) (*Client, error) {
 	return &Client{Store: &sessions.Store{Kube: k}}, nil
 }
 
+// CopyWorkspace streams a session's workspace (project, .git, uncommitted
+// changes, conversation, outbox) from one fleet's pod into a waiting
+// handoff session's pod in another, never onto this computer's disk. The
+// source garden's sign-ins stay behind. progress gets bytes copied.
+func CopyWorkspace(ctx context.Context, from *Client, fromPod string, to *Client, toPod string,
+	progress func(n int64)) error {
+	return sessions.CopyWorkspace(ctx, from.Store, fromPod, to.Store, toPod, progress)
+}
+
 // SetVersion pins the agent images new sessions use to a tiny release
 // ("0.17.0" or "v0.17.0") and records the caller's version. Anything that
 // isn't a release version leaves the images on "main". Process-wide; call
