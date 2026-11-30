@@ -59,6 +59,7 @@ type Row struct {
 	Phase    string
 	Title    string // the agent's declared intent (status.title)
 	Activity string // the agent's latest turn tail (status.activity) — always current
+	Turn     string // "busy" mid-turn, "idle" when it waits for a message, "" when unknown
 	CPU      string // self-reported cgroup sample
 	Mem      string
 	Message  string // status.message — why a session is stuck, when it is
@@ -245,6 +246,7 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 			Phase:    phase,
 			Title:    se.Status.Title,
 			Activity: se.Status.Activity,
+			Turn:     se.Status.Turn,
 			Message:  message,
 			Task:     se.Spec.Task,
 			CPU: func() string {

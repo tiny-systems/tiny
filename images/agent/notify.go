@@ -4,6 +4,7 @@
 // Usage:
 //
 //	tiny-notify <message> [reason]   plain event
+//	tiny-notify --busy               a prompt arrived: the turn starts
 //	tiny-notify --stop               read the Stop-hook JSON on stdin, pull
 //	                                 the tail of the agent's last turn from
 //	                                 the transcript, post it as the session's
@@ -35,7 +36,7 @@ const (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: tiny-notify <message> [reason] | tiny-notify --stop | tiny-notify --exited <code>")
+		fmt.Fprintln(os.Stderr, "usage: tiny-notify <message> [reason] | --stop | --busy | --exited <code>")
 		os.Exit(2)
 	}
 	var body map[string]string
@@ -68,11 +69,12 @@ func main() {
 		// A completed turn retires any pending resume-nudge: the next pod
 		// replacement may nudge again.
 		_ = os.Remove("/workspace/.tiny/nudge-pending")
-		summary := lastTurnSummary(os.Stdin)
-		if summary == "" {
-			return // a turn with nothing to say updates nothing
-		}
-		body = map[string]string{keyMessage: summary, keyReason: "stop"}
+		// A turn with nothing to say still ends the turn.
+		body = map[string]string{keyMessage: lastTurnSummary(os.Stdin), keyReason: "stop"}
+	case "--busy":
+		// A prompt arrived: the agent is mid-turn until the next --stop.
+		// Prints nothing — UserPromptSubmit output would reach the model.
+		body = map[string]string{keyReason: "busy"}
 	default:
 		body = map[string]string{keyMessage: os.Args[1]}
 		if len(os.Args) > 2 {

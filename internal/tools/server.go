@@ -32,6 +32,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	tinyv1 "github.com/tiny-systems/tiny/api/v1alpha1"
@@ -193,6 +194,12 @@ type attentionRequest struct {
 // answers immediately (hooks must not hang the agent) and dedupes: one open
 // notification per session, its text refreshed, rather than a card per hook
 // firing.
+// The hook reasons that are turn boundaries, not questions.
+const (
+	reasonStop = "stop"
+	reasonBusy = tinyv1.TurnBusy
+)
+
 func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -215,13 +222,24 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 	// the tail of what the agent just said — becomes the session's live
 	// activity line, refreshed every turn: the fleet screen's always-actual
 	// WHAT column.
-	if in.Reason == "stop" {
-		if ref := s.sessionFor(r.Context()); ref.Name != "" && strings.TrimSpace(in.Message) != "" {
-			se := &tinyv1.Session{}
-			if err := s.Client.Get(r.Context(), client.ObjectKey{Namespace: s.Namespace, Name: ref.Name}, se); err == nil {
-				se.Status.Activity = strings.TrimSpace(in.Message)
-				_ = s.Client.Status().Update(r.Context(), se)
-			}
+	// It also ends the turn; "busy" (a prompt arriving) starts one.
+	if in.Reason == reasonStop || in.Reason == reasonBusy {
+		if ref := s.sessionFor(r.Context()); ref.Name != "" {
+			_ = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				se := &tinyv1.Session{}
+				if err := s.Client.Get(r.Context(), client.ObjectKey{Namespace: s.Namespace, Name: ref.Name}, se); err != nil {
+					return err
+				}
+				turn := tinyv1.TurnBusy
+				if in.Reason == reasonStop {
+					turn = tinyv1.TurnIdle
+					if msg := strings.TrimSpace(in.Message); msg != "" {
+						se.Status.Activity = msg
+					}
+				}
+				se.Status.Turn = turn
+				return s.Client.Status().Update(r.Context(), se)
+			})
 		}
 		ack(w, "recorded")
 		return

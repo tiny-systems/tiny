@@ -320,6 +320,16 @@ spec:
                   the living counterpart to spec.task, which never changes after birth.
                   Written by the session's sidecar via the set_title tool.
                 type: string
+              turn:
+                description: |-
+                  Turn says whether the agent is mid-turn (busy) or has finished its
+                  turn and waits for a message (idle). Written by the sidecar from the
+                  agent's hooks; empty for an agent without them. Running alone cannot
+                  tell the two apart: the pod runs either way.
+                enum:
+                - busy
+                - idle
+                type: string
               usage:
                 description: |-
                   Usage is the agent container's own accounting, self-reported from its

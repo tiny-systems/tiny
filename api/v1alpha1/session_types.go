@@ -186,6 +186,13 @@ type SessionStatus struct {
 	// screen shows. Title is intent; Activity is now.
 	// +optional
 	Activity string `json:"activity,omitempty"`
+	// Turn says whether the agent is mid-turn (busy) or has finished its
+	// turn and waits for a message (idle). Written by the sidecar from the
+	// agent's hooks; empty for an agent without them. Running alone cannot
+	// tell the two apart: the pod runs either way.
+	// +optional
+	// +kubebuilder:validation:Enum=busy;idle
+	Turn string `json:"turn,omitempty"`
 	// Usage is the agent container's own accounting, self-reported from its
 	// cgroup every ~30s — no metrics-server, no cluster-scoped RBAC.
 	// +optional
@@ -256,3 +263,9 @@ func init() {
 		return nil
 	})
 }
+
+// The values of SessionStatus.Turn.
+const (
+	TurnBusy = "busy"
+	TurnIdle = "idle"
+)

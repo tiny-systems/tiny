@@ -195,3 +195,38 @@ func TestAttentionIgnoresStopReason(t *testing.T) {
 		t.Fatalf("a stop created a question: %d", len(list.Items))
 	}
 }
+
+// The turn boundaries: a prompt arriving marks the session busy, a turn
+// ending marks it idle and refreshes the activity line. A stop with
+// nothing to say still ends the turn and keeps the last activity.
+func TestAttentionTracksTheTurn(t *testing.T) {
+	t.Setenv("TINY_SESSION_NAME", "clover")
+	s := testServer(t)
+	s.Client = fake.NewClientBuilder().WithScheme(s.Client.Scheme()).
+		WithObjects(&tinyv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "clover"}}).
+		WithStatusSubresource(&tinyv1.Session{}).Build()
+	post := func(body map[string]string) tinyv1.SessionStatus {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/attention", bytes.NewReader(b)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("code %d", w.Code)
+		}
+		se := &tinyv1.Session{}
+		if err := s.Client.Get(context.Background(), client.ObjectKey{Namespace: "agents", Name: "clover"}, se); err != nil {
+			t.Fatal(err)
+		}
+		return se.Status
+	}
+	if st := post(map[string]string{"reason": "busy"}); st.Turn != "busy" {
+		t.Fatalf("after a prompt turn = %q, want busy", st.Turn)
+	}
+	if st := post(map[string]string{msgKey: "Done: badge added.", "reason": "stop"}); st.Turn != "idle" || st.Activity != "Done: badge added." {
+		t.Fatalf("after a stop turn = %q activity = %q", st.Turn, st.Activity)
+	}
+	post(map[string]string{"reason": "busy"})
+	if st := post(map[string]string{msgKey: "", "reason": "stop"}); st.Turn != "idle" || st.Activity != "Done: badge added." {
+		t.Fatalf("after an empty stop turn = %q activity = %q", st.Turn, st.Activity)
+	}
+}
