@@ -205,7 +205,7 @@ func claudeTool(name string, raw json.RawMessage) *Tool {
 	case "NotebookEdit":
 		t.Verb, t.Target = verbEdited, rel(str("notebook_path"))
 	case "Read":
-		t.Verb, t.Target = "Read", rel(str("file_path"))
+		t.Verb, t.Target = verbRead, rel(str("file_path"))
 	case "Grep":
 		t.Verb, t.Target = "Searched for", short(str("pattern"), 80)
 	case "Glob":

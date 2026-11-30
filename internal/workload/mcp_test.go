@@ -3,6 +3,7 @@ package workload
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -65,6 +66,19 @@ func TestMCPEnvHTTPAndStdio(t *testing.T) {
 		t.Fatalf("TINY_CODEX_MCP_ARGS = %s\nwant %s", args, wantArgs)
 	}
 
+	// Gemini's entries splice into its settings.json after tiny's own
+	// server: wrapped in braces they must be the same servers.
+	gem, _ := envValue(env, "TINY_GEMINI_MCP")
+	var gemGot any
+	if err := json.Unmarshal([]byte(`{"tiny":{}`+gem+`}`), &gemGot); err != nil {
+		t.Fatalf("TINY_GEMINI_MCP = %s: %v", gem, err)
+	}
+	wantGem := want.(map[string]any)["mcpServers"].(map[string]any)
+	wantGem["tiny"] = map[string]any{}
+	if !reflect.DeepEqual(gemGot, wantGem) {
+		t.Fatalf("TINY_GEMINI_MCP = %s", gem)
+	}
+
 	s := testSession("u2")
 	s.Spec.MCPServers = servers
 	for _, c := range podFor(t, s).Containers {
@@ -73,5 +87,17 @@ func TestMCPEnvHTTPAndStdio(t *testing.T) {
 				t.Fatal("agent container missing TINY_MCP_CONFIG")
 			}
 		}
+	}
+}
+
+// node/ is a few hundred MB: only gemini sessions copy it.
+func TestInjectCopiesNodeOnlyForGemini(t *testing.T) {
+	s := testSession("u3")
+	if got := injectScript(s); !strings.Contains(got, `[ "$f" = /opt/tiny/node ]`) {
+		t.Fatalf("claude session copies node: %s", got)
+	}
+	s.Spec.Agent = AgentGemini
+	if got := injectScript(s); got != "cp -a /opt/tiny/* /tiny/" {
+		t.Fatalf("gemini session: %s", got)
 	}
 }

@@ -7,7 +7,7 @@ import (
 )
 
 // Interrupt stops what the agent is doing, the way pressing Esc at its
-// prompt does: Claude Code and Codex both end the current step and wait.
+// prompt does: Claude Code, Codex and Gemini CLI all end the current step and wait.
 // The conversation is kept. It runs tmux send-keys in the agent
 // container with the caller's own access; nothing the session controls
 // reaches the shell.

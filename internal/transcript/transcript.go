@@ -4,9 +4,10 @@ person can read: what was said, and each step the agent took (a command
 it ran, a file it changed, what it read), with the step's result folded
 in once it arrives.
 
-It reads both logs tiny's agents write: Claude Code's
-($CLAUDE_CONFIG_DIR/projects/<cwd>/<session>.jsonl) and Codex's rollout
-($CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl). Lines are fed one at a
+It reads the logs tiny's agents write: Claude Code's
+($CLAUDE_CONFIG_DIR/projects/<cwd>/<session>.jsonl), Codex's rollout
+($CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl) and Gemini CLI's chat
+($HOME/.gemini/tmp/<project>/chats/session-*.jsonl). Lines are fed one at a
 time, in order, so a log can be read incrementally as it grows. Hidden
 reasoning is never shown; outputs are capped.
 */
@@ -34,6 +35,7 @@ const (
 	verbEdited = "Edited"
 	verbWrote  = "Wrote"
 	verbUsed   = "Used"
+	verbRead   = "Read"
 	assistant  = "assistant"
 	userRole   = "user"
 	textBlock  = "text"
@@ -134,7 +136,8 @@ func hidden(name string) bool {
 		return true
 	}
 	for _, t := range []string{"ask_human", "await_answer", "show_user", "set_title", "expose_port", "session_create", "enable_store"} {
-		if strings.HasSuffix(name, "__"+t) || name == t {
+		// Claude names MCP tools mcp__tiny__<tool>, gemini mcp_tiny_<tool>.
+		if strings.HasSuffix(name, "__"+t) || name == t || name == "mcp_tiny_"+t {
 			return true
 		}
 	}
@@ -173,20 +176,25 @@ func (l *Log) result(id, out string, isErr bool) {
 	l.Version++
 }
 
-// Feed reads one line of either log format.
+// Feed reads one line of any of the log formats.
 func (l *Log) Feed(line []byte) {
 	var head struct {
 		Type    string          `json:"type"`
 		Payload json.RawMessage `json:"payload"`
+		Content json.RawMessage `json:"content"`
+		Message json.RawMessage `json:"message"`
 	}
 	if json.Unmarshal(line, &head) != nil {
 		return
 	}
-	if len(head.Payload) > 0 {
+	switch {
+	case len(head.Payload) > 0:
 		l.feedCodex(line)
-		return
+	case isGemini(head.Type, head.Content, head.Message):
+		l.feedGemini(line)
+	default:
+		l.feedClaude(line)
 	}
-	l.feedClaude(line)
 }
 
 func capText(s string, n int) string {

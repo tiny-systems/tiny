@@ -394,7 +394,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 				Name:            "inject-agent",
 				Image:           images.Agent,
 				ImagePullPolicy: PullPolicyFor(images.Agent),
-				Command:         []string{"sh", "-c", "cp -a /opt/tiny/* /tiny/"}, // children, not the dir: the mountpoint's own metadata is not ours to set
+				Command:         []string{"sh", "-c", injectScript(s)},
 				SecurityContext: confine(&corev1.SecurityContext{}, s),
 				VolumeMounts:    []corev1.VolumeMount{tinyHome},
 			},
@@ -750,6 +750,20 @@ func sessionModelAuth(pod *corev1.PodSpec, s *agentsv1.Session, command bool, cf
 	}
 	return modelAuth(pod, cfg, proxyIP)
 }
+
+// injectScript copies the payload into /tiny: its children, not the dir,
+// since the mountpoint's own metadata is not ours to set. node/ (Node and
+// the Gemini CLI, a few hundred MB) goes only to gemini sessions, so the
+// other agents start no slower for it.
+func injectScript(s *agentsv1.Session) string {
+	if s.Spec.Agent == AgentGemini {
+		return "cp -a /opt/tiny/* /tiny/"
+	}
+	return `for f in /opt/tiny/*; do [ "$f" = /opt/tiny/node ] || cp -a "$f" /tiny/; done`
+}
+
+// AgentGemini is the agent name that runs Google's Gemini CLI.
+const AgentGemini = "gemini"
 
 // runsClaude reports whether the session's agent is Claude Code, the only
 // agent the gateway and federation sign in.

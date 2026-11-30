@@ -9,8 +9,10 @@ import (
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 )
 
-// mcpEnv renders spec.mcpServers into the two env vars the agent entrypoint
-// consumes: claude's --mcp-config JSON and codex's -c overrides. The CRD
+// mcpEnv renders spec.mcpServers into the env vars the agent entrypoint
+// consumes: claude's --mcp-config JSON, codex's -c overrides, and gemini's
+// settings entries (JSON members with a leading comma, spliced in after
+// tiny's own server). The CRD
 // patterns exclude whitespace, quotes and backslashes, so values go in
 // without escaping. Nothing is added for an empty list.
 func mcpEnv(servers []agentsv1.MCPServer) []corev1.EnvVar {
@@ -35,8 +37,15 @@ func mcpEnv(servers []agentsv1.MCPServer) []corev1.EnvVar {
 		claude[m.Name] = entry
 	}
 	cfg, _ := json.Marshal(map[string]any{"mcpServers": claude})
+	var gemini strings.Builder
+	for _, m := range servers {
+		entry, _ := json.Marshal(claude[m.Name])
+		name, _ := json.Marshal(m.Name)
+		gemini.WriteString("," + string(name) + ":" + string(entry))
+	}
 	return []corev1.EnvVar{
 		{Name: "TINY_MCP_CONFIG", Value: string(cfg)},
 		{Name: "TINY_CODEX_MCP_ARGS", Value: strings.Join(codex, " ")},
+		{Name: "TINY_GEMINI_MCP", Value: gemini.String()},
 	}
 }

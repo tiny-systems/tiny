@@ -58,7 +58,7 @@ func proxyServicePorts() []corev1.ServicePort {
 	}
 }
 
-// DefaultAllowList is what a namespace starts with: the model APIs both
+// DefaultAllowList is what a namespace starts with: the model APIs the
 // agents need, and the package registries a coding session cannot work
 // without. Deliberately short. Widening it is a decision someone should
 // make on purpose, and every refusal names the host and says how.
@@ -71,6 +71,9 @@ api.anthropic.com
 api.openai.com
 .openai.com
 chatgpt.com
+generativelanguage.googleapis.com
+cloudcode-pa.googleapis.com
+oauth2.googleapis.com
 
 # Source and packages.
 github.com

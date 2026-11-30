@@ -15,12 +15,20 @@ import (
 
 func crdWith(fields ...string) *unstructured.Unstructured {
 	props, status := map[string]any{}, map[string]any{}
+	var agents []any
 	for _, f := range fields {
+		if name, ok := strings.CutPrefix(f, "agent="); ok {
+			agents = append(agents, name)
+			continue
+		}
 		if name, ok := strings.CutPrefix(f, "status."); ok {
 			status[name] = map[string]any{"type": "string"}
 			continue
 		}
 		props[f] = map[string]any{"type": "string"}
+	}
+	if agents != nil {
+		props["agent"] = map[string]any{"type": "string", "enum": agents}
 	}
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"spec": map[string]any{"versions": []any{map[string]any{
@@ -77,5 +85,15 @@ func TestEmbeddedCRDHasTheNewestFields(t *testing.T) {
 	f := embeddedSpecFields()
 	if !slices.Contains(f, "runtimeClassName") || !slices.Contains(f, "task") {
 		t.Fatalf("embedded spec fields = %v", f)
+	}
+}
+
+// A CRD from before gemini refuses agent: gemini outright; that is an
+// outdated runtime too.
+func TestMissingFieldsNamesANewerAgent(t *testing.T) {
+	have := slices.DeleteFunc(embeddedSpecFields(), func(f string) bool { return f == "agent=gemini" })
+	missing := MissingFields(context.Background(), fakeKube(crdWith(have...)))
+	if !slices.Equal(missing, []string{"agent=gemini"}) {
+		t.Fatalf("missing = %v, want [agent=gemini]", missing)
 	}
 }

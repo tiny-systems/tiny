@@ -6,7 +6,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/tiny-systems/tiny/pkg/session.svg)](https://pkg.go.dev/github.com/tiny-systems/tiny/pkg/session)
 [![license](https://img.shields.io/github/license/tiny-systems/tiny)](LICENSE)
 
-**A coding agent with no keys and no open ports — the real Claude Code and Codex CLIs, as pods on your own Kubernetes.**
+**A coding agent with no keys and no open ports — the real Claude Code, Codex and Gemini CLIs, as pods on your own Kubernetes.**
 
 ![tiny demo: a session is created, its pod is killed mid-task, and the fleet screen shows it still working](https://tinysystems.dev/static/demo.gif?v=clean1)
 
@@ -108,9 +108,11 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
   (dirty files and `.git` included) and transcript into the cluster, and
   the agent picks the conversation up there. Start on the train, finish
   in the cluster.
-- **Two agents, one flag.** `tiny new --agent codex` runs OpenAI's Codex
-  instead of Claude; `--model` picks the model for either. Sign in with
-  the plan you already pay for — Claude Pro/Max or ChatGPT Plus.
+- **Three agents, one flag.** `tiny new --agent codex` runs OpenAI's
+  Codex instead of Claude, `--agent gemini` Google's Gemini CLI;
+  `--model` picks the model for any of them. Sign in with the plan you
+  already pay for — Claude Pro/Max, ChatGPT Plus, or a Google account
+  (`tiny setup` copies the login from your machine, or takes an API key).
 - **The same box, without an agent.** `tiny run` runs one command in a
   session's confinement, with no model and no credentials, streams its
   output and exits with its exit code. Run an unfamiliar repo's tests
@@ -122,10 +124,11 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
 - **Any image becomes an agent environment.** `--image golang:1.26`,
   `--image maven:3-eclipse-temurin-21`, or your own dev image: an init
   container injects the agent (claude, codex, a static tmux, the
-  entrypoint) into whatever you name. The contract is glibc, git and
+  entrypoint; Node and the Gemini CLI only for gemini sessions) into
+  whatever you name. The contract is glibc, git and
   /bin/sh; you don't maintain a special image.
 - **Extra MCP servers per session.** `spec.mcpServers` gives the agent
-  more tools, with claude or codex. Set `url` for a server the pod can
+  more tools, with any of the agents. Set `url` for a server the pod can
   reach over HTTP, or `command` (with optional `args`) to start one inside
   the agent container. Values may not contain whitespace, quotes or
   backslashes.
@@ -213,7 +216,7 @@ flowchart LR
   subgraph ns["your cluster - one namespace"]
     crd["Session + Question CRDs"]
     subgraph pod["session pod - Deployment"]
-      agent["agent: claude or codex<br/>in tmux"]
+      agent["agent: claude, codex<br/>or gemini, in tmux"]
       mcp["tiny-mcp sidecar<br/>ask_human, set_title, show_user, spawn"]
     end
     ws[("workspace PVC<br/>transcript, inbox, outbox")]
@@ -307,6 +310,7 @@ transcript resumes.
 | `tiny sandbox on` | every new session runs under gVisor (refused if the cluster lacks it); `--runtime-class none` opts one out |
 | `tiny new --image quay.io/buildah/stable --user 1000 --unconfined "…"` | a builder — agents build images and push them to the namespace registry (`--unconfined`: rootless buildah needs user namespaces) |
 | `tiny new --agent codex --model gpt-5.2-codex "…"` | the same session, OpenAI's Codex inside |
+| `tiny new --agent gemini "…"` | the same session, Google's Gemini CLI inside (`--yolo`, its own ask_user off: questions go through tiny) |
 | `tiny new --dir . "…"` | ship this folder as the workspace — uncommitted changes and `.git` included, no git remote needed |
 | `tiny run --image python:3.13-slim -- python3 script.py` | run one command in a confined session, no agent or credentials; output streams back and tiny exits with the command's code (`--repo`, `--dir`, `--runtime-class gvisor`, `--keep`, `-d`) |
 | `tiny broadcast "demo at 10 — wrap up"` | one message into every unfinished session's inbox |
@@ -398,11 +402,16 @@ Things this does not do well yet, so you don't discover them the hard way:
   self-checks work in-cluster (`expose_port` + port-forward for
   previews), but the tight look-and-tweak loop of visual polish is still
   more comfortable on localhost at the end.
-- **Claude's usage-limit auto-resume is battle-tested; Codex's isn't
-  yet.** The wiring exists for both, but only Claude's has been through
-  a real limit for us.
-- **Images must be glibc with git for Claude** — alpine works only for
-  Codex sessions (its binary is static musl).
+- **Claude's usage-limit auto-resume is battle-tested; Codex's and
+  Gemini's aren't yet.** The wiring exists for all three, but only
+  Claude's has been through a real limit for us.
+- **Gemini is the newest agent.** Its session resume (`--resume latest`)
+  and chat reading follow Gemini CLI 0.71; the Changes tab, questions and
+  permission cards work as for the others.
+- **Images must be glibc with git for Claude and Gemini** — alpine works
+  only for Codex sessions (its binary is static musl). Gemini runs on
+  Node, which also needs libstdc++ (debian, ubuntu and fedora images have
+  it).
 - **`tiny handoff` is Claude Code only.** It reads the local Claude Code
   transcript, so a Codex session cannot be moved into the cluster this
   way. Everything after the move works for both.

@@ -374,7 +374,7 @@ type CreateOpts struct {
 	Task   string
 	Repo   string
 	Image  string
-	Agent  string // claude (default) or codex
+	Agent  string // claude (default), codex or gemini
 	Model  string // agent-specific model override
 	CPU    string
 	Memory string

@@ -63,8 +63,8 @@ var (
 		"generated (s-xxxxx)",
 		"none — empty workspace",
 		"default agent image (any glibc image with git works)",
-		"claude — or codex",
-		"agent default — e.g. claude-sonnet-5, gpt-5.2-codex",
+		"claude — or codex, gemini",
+		"agent default — e.g. claude-sonnet-5, gpt-5.2-codex, gemini-3-pro",
 		"cluster default, e.g. 500m or 2",
 		"cluster default, e.g. 2Gi (becomes the limit too)",
 	}

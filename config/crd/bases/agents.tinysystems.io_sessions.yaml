@@ -61,13 +61,14 @@ spec:
               agent:
                 description: |-
                   Agent selects which coding agent the payload starts: "claude"
-                  (default) or "codex". Reaches the entrypoint as TINY_AGENT.
+                  (default), "codex" or "gemini". Reaches the entrypoint as TINY_AGENT.
                   "command" starts no agent at all: the entrypoint runs Command once,
                   with no model and no agent credentials, and keeps the pod for its
                   logs until the session is deleted.
                 enum:
                 - claude
                 - codex
+                - gemini
                 - command
                 type: string
               command:
@@ -146,7 +147,7 @@ spec:
               model:
                 description: |-
                   Model overrides the agent's default model (claude --model,
-                  codex -m). Unset means the agent's own default.
+                  codex -m, gemini -m). Unset means the agent's own default.
                 type: string
               nodeSelector:
                 additionalProperties:

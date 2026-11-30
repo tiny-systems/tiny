@@ -28,6 +28,8 @@ type Health struct {
 	SignIn string `json:"signIn"`
 	// Codex reports whether a Codex credential is stored.
 	Codex bool `json:"codex"`
+	// Gemini reports whether a Gemini credential is stored.
+	Gemini bool `json:"gemini"`
 	// Sandbox is the runtime class new sessions run under (tiny sandbox),
 	// "" when they run on the node's default runtime.
 	Sandbox string `json:"sandbox,omitempty"`
@@ -81,6 +83,7 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	h.Sandbox = cfg.RuntimeClass
 	h.SandboxAvailable, _ = workload.RuntimeClassExists(ctx, c.Kube.Client, "gvisor")
 	h.Codex = envErr == nil && (len(env.Data["TINY_CODEX_AUTH_JSON"]) > 0 || len(env.Data["OPENAI_API_KEY"]) > 0)
+	h.Gemini = envErr == nil && (len(env.Data["TINY_GEMINI_OAUTH_JSON"]) > 0 || len(env.Data["GEMINI_API_KEY"]) > 0)
 	switch {
 	case cfg.Federation.On():
 		h.SignIn = SignInFederation

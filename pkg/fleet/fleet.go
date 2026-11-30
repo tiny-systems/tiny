@@ -55,7 +55,7 @@ type (
 	// TranscriptChunk is part of an agent's own session log
 	// (Client.ReadTranscript); feed its lines to a TranscriptLog.
 	TranscriptChunk = sessions.TranscriptChunk
-	// TranscriptLog turns Claude Code or Codex session-log lines into a
+	// TranscriptLog turns Claude Code, Codex or Gemini CLI session-log lines into a
 	// readable conversation, fed one line at a time.
 	TranscriptLog = transcript.Log
 	// TranscriptEntry is one item of it: a message, a reply, a step.
@@ -104,8 +104,8 @@ func Connect(kubeContext, namespace string) (*Client, error) {
 // once before creating sessions.
 func SetVersion(version string) { workload.SetDefaultImageTag(version) }
 
-// CopyAgentCredentials copies the agent credentials Secret (the Claude and
-// Codex sign-ins `tiny setup` stores) from one fleet to another, creating
+// CopyAgentCredentials copies the agent credentials Secret (the Claude,
+// Codex and Gemini sign-ins `tiny setup` stores) from one fleet to another, creating
 // or replacing it there. The values go cluster to cluster through this
 // process and are never returned.
 func CopyAgentCredentials(ctx context.Context, from, to *Client) error {

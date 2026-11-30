@@ -181,6 +181,10 @@ func lastTurnSummary(stdin io.Reader) string {
 	sc.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 	for sc.Scan() {
 		line := sc.Bytes()
+		if t := geminiReply(line); t != "" {
+			last = t
+			continue
+		}
 		if !bytes.Contains(line, []byte(`"assistant"`)) {
 			continue
 		}
@@ -212,6 +216,34 @@ func lastTurnSummary(stdin io.Reader) string {
 	return last
 }
 
+// geminiReply is the text of one line of gemini's chat log when it is a
+// reply: {"type":"gemini","content":"…"} or content as text parts.
+func geminiReply(line []byte) string {
+	if !bytes.Contains(line, []byte(`"gemini"`)) {
+		return ""
+	}
+	var m struct {
+		Type    string          `json:"type"`
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.Type != "gemini" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(m.Content, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(m.Content, &parts)
+	var b strings.Builder
+	for _, p := range parts {
+		b.WriteString(p.Text)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // promptReady reports whether the agent's terminal is accepting input.
 // The footer line the CLIs draw once interactive ("bypass permissions",
 // "esc to interrupt") is the signal; before it, keystrokes land in the
@@ -224,7 +256,9 @@ func promptReady(tmux string) bool {
 	screen := string(out)
 	return strings.Contains(screen, "bypass permissions") ||
 		strings.Contains(screen, "esc to interrupt") ||
-		strings.Contains(screen, "to interrupt")
+		strings.Contains(screen, "to interrupt") ||
+		strings.Contains(screen, "Type your message") || // gemini, idle
+		strings.Contains(screen, "YOLO mode") // gemini's footer
 }
 
 // deliverInbox fetches this session's spec.inbox from the API (raw HTTPS,

@@ -68,3 +68,16 @@ func TestReadUsageCgroupV1(t *testing.T) {
 	}
 	_ = dir
 }
+
+func TestGeminiReply(t *testing.T) {
+	for line, want := range map[string]string{
+		`{"id":"1","type":"gemini","content":"  Done: tests pass. "}`:                "Done: tests pass.",
+		`{"id":"2","type":"gemini","content":[{"text":"part one"},{"text":" two"}]}`: "part one two",
+		`{"id":"3","type":"user","content":"gemini please"}`:                         "",
+		`{"type":"assistant","message":{}}`:                                          "",
+	} {
+		if got := geminiReply([]byte(line)); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+}

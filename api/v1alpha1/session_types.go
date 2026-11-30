@@ -42,11 +42,11 @@ type SessionSpec struct {
 	// +optional
 	Image string `json:"image,omitempty"`
 	// Agent selects which coding agent the payload starts: "claude"
-	// (default) or "codex". Reaches the entrypoint as TINY_AGENT.
+	// (default), "codex" or "gemini". Reaches the entrypoint as TINY_AGENT.
 	// "command" starts no agent at all: the entrypoint runs Command once,
 	// with no model and no agent credentials, and keeps the pod for its
 	// logs until the session is deleted.
-	// +kubebuilder:validation:Enum=claude;codex;command
+	// +kubebuilder:validation:Enum=claude;codex;gemini;command
 	// +optional
 	Agent string `json:"agent,omitempty"`
 	// Command is what a "command" session runs, as argv. Required for
@@ -55,7 +55,7 @@ type SessionSpec struct {
 	// +optional
 	Command []string `json:"command,omitempty"`
 	// Model overrides the agent's default model (claude --model,
-	// codex -m). Unset means the agent's own default.
+	// codex -m, gemini -m). Unset means the agent's own default.
 	// +optional
 	Model string `json:"model,omitempty"`
 	// WorkspaceSize is the persistent workspace request. Defaults to 2Gi.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # tiny agent entrypoint — the coding agent in tmux, resumable by design.
-# TINY_AGENT picks which one: claude (default) or codex — or "command",
+# TINY_AGENT picks which one: claude (default), codex or gemini — or "command",
 # which starts no agent and runs the container's args once instead.
 #
 # POSIX sh on purpose: this script is INJECTED into arbitrary session images
@@ -100,6 +100,12 @@ if [ "$AGENT" = "codex" ]; then
   if ! "$TINY_HOME/bin/codex" --version >/dev/null 2>&1; then
     die "codex cannot run in this image — the payload may be damaged."
   fi
+elif [ "$AGENT" = "gemini" ]; then
+  # gemini is a Node program; node/ travels in the payload for gemini
+  # helpers only. Node needs glibc and libstdc++, which apt/dnf images have.
+  if ! "$TINY_HOME/bin/gemini" --version >/dev/null 2>&1; then
+    die "gemini cannot run in this image — Node needs glibc and libstdc++ (debian, ubuntu and fedora images have them; alpine does not)."
+  fi
 elif ! "$TINY_HOME/bin/claude" --version >/dev/null 2>&1; then
   die "claude cannot run in this image — it needs glibc (alpine/musl images will not work). Use a glibc-based image (debian, ubuntu, fedora slim variants)."
 fi
@@ -196,6 +202,57 @@ TOML
   fi
 fi
 
+# Gemini keeps its world in ~/.gemini (HOME is the workspace): settings,
+# a Google login, and the chats that make --resume work after a restart.
+if [ "$AGENT" = "gemini" ]; then
+  mkdir -p "$HOME/.gemini"
+  # No keychain in a pod: tokens live in files under ~/.gemini.
+  export GEMINI_FORCE_FILE_STORAGE=true
+  # A Google login arrives as the oauth_creds.json `gemini` saved on the
+  # person's computer. Written only when absent: gemini refreshes it in
+  # place, so the workspace copy is the live one.
+  if [ -n "${TINY_GEMINI_OAUTH_JSON:-}" ] && [ ! -f "$HOME/.gemini/oauth_creds.json" ]; then
+    printf '%s' "$TINY_GEMINI_OAUTH_JSON" > "$HOME/.gemini/oauth_creds.json"
+    chmod 600 "$HOME/.gemini/oauth_creds.json"
+  fi
+  if [ -f "$HOME/.gemini/oauth_creds.json" ]; then
+    GEMINI_AUTH=oauth-personal
+  else
+    GEMINI_AUTH=gemini-api-key
+  fi
+  export GEMINI_DEFAULT_AUTH_TYPE="$GEMINI_AUTH"
+  # Written every start, like claude's settings.json, so an image upgrade
+  # can evolve the wiring. Its own ask_user tool is off: questions go
+  # through ask_human, which the operator sees; nobody watches this
+  # terminal. Folder trust is off because the pod is the boundary.
+  # TINY_GEMINI_MCP is the controller's extra servers, already JSON with a
+  # leading comma (or empty).
+  cat > "$HOME/.gemini/settings.json" <<JSON
+{
+  "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },
+  "privacy": { "usageStatisticsEnabled": false },
+  "security": {
+    "auth": { "selectedType": "$GEMINI_AUTH" },
+    "folderTrust": { "enabled": false }
+  },
+  "tools": { "exclude": ["ask_user"] },
+  "mcpServers": {
+    "tiny": { "type": "http", "url": "http://127.0.0.1:8080/mcp", "timeout": 86400000, "trust": true }${TINY_GEMINI_MCP:-}
+  },
+  "hooks": {
+    "Notification": [
+      { "hooks": [ { "type": "command",
+          "command": "$TINY_HOME/bin/tiny-notify 'The agent is waiting for your input.'" } ] }
+    ],
+    "AfterAgent": [
+      { "hooks": [ { "type": "command",
+          "command": "$TINY_HOME/bin/tiny-notify --stop" } ] }
+    ]
+  }
+}
+JSON
+fi
+
 # Repo deploy key, when the cluster has one: kubernetes mounts secrets
 # group-readable and ssh refuses keys like that, so copy with owner-only
 # permissions into the HOME ssh looks at.
@@ -282,6 +339,10 @@ fi
 if [ ! -f "$WORKSPACE/AGENTS.md" ]; then
   cp "$WORKSPACE/CLAUDE.md" "$WORKSPACE/AGENTS.md" 2>/dev/null || true
 fi
+# And gemini reads GEMINI.md.
+if [ ! -f "$WORKSPACE/GEMINI.md" ]; then
+  cp "$WORKSPACE/CLAUDE.md" "$WORKSPACE/GEMINI.md" 2>/dev/null || true
+fi
 
 # Handoff: the CLI ships a laptop session's workspace and transcript AFTER
 # the pod starts. The agent must not start first — it would mint a fresh
@@ -314,7 +375,27 @@ RUN="$WORKSPACE/.tiny/run.sh"
 if [ -f "$MARKER" ]; then
   echo "tiny: workspace has history — resuming"
   RESUMING=1
-  if [ "$AGENT" = "codex" ]; then
+  if [ "$AGENT" = "gemini" ]; then
+    cat > "$RUN" <<'RUNEOF'
+#!/bin/sh
+# --resume latest reopens the newest chat for this folder; -i hands it the
+# nudge and stays interactive. --yolo because the pod is the sandbox and
+# the tiny gate is the approval. The nudge-pending rule is claude's: a
+# nudge whose turn never ran must not stack another on top.
+if [ -f /workspace/.tiny/nudge-pending ]; then
+  gemini --yolo --resume latest ${TINY_MODEL:+-m "$TINY_MODEL"}
+else
+  touch /workspace/.tiny/nudge-pending
+  gemini --yolo --resume latest ${TINY_MODEL:+-m "$TINY_MODEL"} \
+    -i "The infrastructure restarted your session. Pick up your task where the conversation leaves off; if it was already complete, say so and stop."
+fi
+code=$?
+tiny-notify --exited "$code" 2>/dev/null || true
+echo
+echo "tiny: agent exited — session stays for inspection"
+while :; do sleep 3600; done
+RUNEOF
+  elif [ "$AGENT" = "codex" ]; then
     cat > "$RUN" <<'RUNEOF'
 #!/bin/sh
 # resume --last reopens the newest rollout and then WAITS for input; the
@@ -358,7 +439,18 @@ RUNEOF
 else
   date -u +%FT%TZ > "$MARKER"
   echo "tiny: fresh session — starting task"
-  if [ "$AGENT" = "codex" ]; then
+  if [ "$AGENT" = "gemini" ]; then
+    cat > "$RUN" <<'RUNEOF'
+#!/bin/sh
+# -i runs the task as the first prompt and stays interactive.
+gemini --yolo ${TINY_MODEL:+-m "$TINY_MODEL"} -i "${TINY_TASK:-No task was given. Call set_title with 'waiting for instructions' now, then wait for the human here. Output no greeting - just wait.}"
+code=$?
+tiny-notify --exited "$code" 2>/dev/null || true
+echo
+echo "tiny: agent exited — session stays for inspection"
+while :; do sleep 3600; done
+RUNEOF
+  elif [ "$AGENT" = "codex" ]; then
     cat > "$RUN" <<'RUNEOF'
 #!/bin/sh
 # Unquoted TINY_CODEX_MCP_ARGS is safe (no whitespace or quotes inside); globbing
@@ -450,8 +542,8 @@ fi
 ( LIMIT_LAST=""
   while :; do
     "$TINY_HOME/bin/tiny-notify" --usage 2>/dev/null
-    # Claude and codex word their limit banners differently; match both.
-    LIMIT_NOW=$(tmux capture-pane -t main -p 2>/dev/null | grep -io "usage limit reached[^]*\|hit your usage limit[^]*" | tail -1)
+    # Claude, codex and gemini word their limit banners differently.
+    LIMIT_NOW=$(tmux capture-pane -t main -p 2>/dev/null | grep -io "usage limit reached[^]*\|hit your usage limit[^]*\|exhausted your [a-z ]*quota[^]*" | tail -1)
     if [ "$LIMIT_NOW" != "$LIMIT_LAST" ]; then
       "$TINY_HOME/bin/tiny-notify" --limit "$LIMIT_NOW" 2>/dev/null && LIMIT_LAST="$LIMIT_NOW"
     fi

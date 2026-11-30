@@ -66,6 +66,23 @@ RUN cp -a /usr/local/lib/node_modules/@anthropic-ai/claude-code /opt/tiny/claude
  && ln -s ../claude-code/bin/claude.exe /opt/tiny/bin/claude \
  && chmod 755 /opt/tiny/entrypoint.sh
 
+# gemini: Google's coding agent, a Node program. Node and the CLI travel
+# together under node/ in the payload; the workload copies node/ into a
+# helper only when it runs gemini, so the other agents start no slower.
+# bin/gemini resolves node/ beside it, so the tree still relocates.
+ARG GEMINI_CLI_VERSION=0.71.1
+RUN npm install -g "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
+ && mkdir -p /opt/tiny/node/bin \
+ && cp "$(command -v node)" /opt/tiny/node/bin/node \
+ && cp -a /usr/local/lib/node_modules/@google/gemini-cli /opt/tiny/node/gemini \
+ && printf '%s\n' '#!/bin/sh' \
+      'd=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)' \
+      '[ -x "$d/node/bin/node" ] || { echo "gemini: not in this helper (it runs another agent)" >&2; exit 127; }' \
+      'exec "$d/node/bin/node" "$d/node/gemini/bundle/gemini.js" "$@"' \
+      > /opt/tiny/bin/gemini \
+ && chmod 755 /opt/tiny/bin/gemini
+LABEL io.tinysystems.agent.gemini="$GEMINI_CLI_VERSION"
+
 ARG TINY_AGENT_BUILD=dev
 ENV TINY_AGENT_BUILD=$TINY_AGENT_BUILD
 

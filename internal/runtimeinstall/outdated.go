@@ -80,6 +80,15 @@ func specFields(obj map[string]any) []string {
 	for name := range props {
 		out = append(out, name)
 	}
+	// Each agent the CRD accepts counts as a field too ("agent=gemini"):
+	// an older CRD refuses a newer agent outright, which is as much an
+	// outdated runtime as a dropped field.
+	enum, _, _ := unstructured.NestedSlice(props, "agent", "enum")
+	for _, a := range enum {
+		if name, ok := a.(string); ok {
+			out = append(out, "agent="+name)
+		}
+	}
 	for name := range status {
 		out = append(out, "status."+name)
 	}

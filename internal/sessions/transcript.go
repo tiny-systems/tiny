@@ -13,9 +13,10 @@ import (
 // path, size and the offset it starts reading at, then the bytes from
 // there (at most limit). It takes only two integers; nothing a session
 // controls reaches the shell. Claude Code's sub-agent logs (agent-*) are
-// left out: they're the sub-agent's conversation, not this one.
+// left out: they're the sub-agent's conversation, not this one. Gemini's
+// sub-agents write under chats/<parent>/, which the pattern doesn't reach.
 const transcriptScript = `off=$1; lim=$2
-f=$(ls -t /workspace/.claude/projects/*/*.jsonl /workspace/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | grep -v '/agent-' | head -n 1)
+f=$(ls -t /workspace/.claude/projects/*/*.jsonl /workspace/.codex/sessions/*/*/*/rollout-*.jsonl /workspace/.gemini/tmp/*/chats/session-*.jsonl 2>/dev/null | grep -v '/agent-' | head -n 1)
 [ -n "$f" ] || exit 0
 s=$(wc -c < "$f" | tr -d ' ')
 if [ "$off" -lt 0 ] || [ "$off" -gt "$s" ]; then off=$(( s > lim ? s - lim : 0 )); fi
