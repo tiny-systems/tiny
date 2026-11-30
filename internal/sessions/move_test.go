@@ -10,7 +10,8 @@ import (
 
 func TestMoveLeavesSignInsBehind(t *testing.T) {
 	cmd := moveTarCreate()
-	for _, p := range []string{"./.claude/.credentials.json", "./.codex/auth.json", "./.gemini/oauth_creds.json", "./.tiny", "./lost+found"} {
+	for _, p := range []string{"./.claude/.credentials.json", "./.codex/auth.json", "./.gemini/oauth_creds.json", "./.tiny", "./lost+found",
+		"./.ssh", "./.git-credentials", "./.netrc", "./.npmrc", "./.docker/config.json", "./.config/gh"} {
 		if !strings.Contains(cmd, `--exclude="`+p+`"`) {
 			t.Errorf("%s travels with a move: %s", p, cmd)
 		}

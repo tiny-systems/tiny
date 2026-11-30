@@ -8,15 +8,24 @@ import (
 )
 
 // workspaceLeftBehind is what a move never carries: the garden's own
-// sign-ins (each garden signs its helpers in with its own accounts; a
-// helper that brought its old one would keep using it), the entrypoint's
-// bookkeeping (the target writes its own), and the volume's lost+found.
+// sign-ins and keys (each garden signs its helpers in with its own
+// accounts and installs its own repo deploy key under ~/.ssh; a helper
+// that brought the old ones would keep using them), the places tools a
+// helper ran keep their logins (HOME is the workspace), the entrypoint's
+// bookkeeping with the artifact store's mc config (the target writes its
+// own), and the volume's lost+found.
 var workspaceLeftBehind = []string{
 	"./.tiny",
 	"./lost+found",
+	"./.ssh",
 	"./.claude/.credentials.json",
 	"./.codex/auth.json",
 	"./.gemini/oauth_creds.json",
+	"./.git-credentials",
+	"./.netrc",
+	"./.npmrc",
+	"./.docker/config.json",
+	"./.config/gh",
 }
 
 // moveTarCreate is the source side of a move: the whole workspace as a
