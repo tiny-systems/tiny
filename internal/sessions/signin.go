@@ -32,7 +32,9 @@ import (
 var SignInHosts = map[string][]string{
 	workload.AgentClaude: {"platform.claude.com"},
 	workload.AgentCodex:  {"auth.openai.com"},
-	workload.AgentGemini: {"oauth2.googleapis.com"},
+	// Gemini CLI also sets up its Code Assist account during login and
+	// dies when that is refused.
+	workload.AgentGemini: {"oauth2.googleapis.com", "cloudcode-pa.googleapis.com"},
 }
 
 // signInKeys is where each agent's login lands in the agent credentials
@@ -56,8 +58,9 @@ type SignInStep string
 
 // SignIn stages, in order.
 const (
-	SignInStarting SignInStep = "starting" // the sign-in pod is starting
-	SignInWaiting  SignInStep = "waiting"  // the sign-in page is open
+	SignInStarting    SignInStep = "starting"    // the sign-in pod is starting
+	SignInDownloading SignInStep = "downloading" // its image is downloading (first time on a machine)
+	SignInWaiting     SignInStep = "waiting"     // the sign-in page is open
 )
 
 // SignInOpts are SignIn's callbacks. Open is required.
@@ -101,7 +104,7 @@ func (s *Store) SignIn(ctx context.Context, agent string, o SignInOpts) (key, va
 		defer cancel()
 		_ = s.Kube.Client.Delete(dctx, pod)
 	}()
-	if err := s.waitRunning(ctx, name); err != nil {
+	if err := s.waitRunning(ctx, name, func() { step(SignInDownloading) }); err != nil {
 		return "", "", err
 	}
 
@@ -226,9 +229,10 @@ func (s *Store) forwardPort(ctx context.Context, pod string, port int) error {
 	return nil
 }
 
-func (s *Store) waitRunning(ctx context.Context, name string) error {
+func (s *Store) waitRunning(ctx context.Context, name string, pulling func()) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	told := false
 	for {
 		pod := &corev1.Pod{}
 		err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, pod)
@@ -243,6 +247,10 @@ func (s *Store) waitRunning(ctx context.Context, name string) error {
 			if why := waitingReason(pod); why != "" {
 				return fmt.Errorf("the sign-in pod cannot start: %s", why)
 			}
+			if !told && pullingImage(pod) {
+				told = true
+				pulling()
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -250,6 +258,17 @@ func (s *Store) waitRunning(ctx context.Context, name string) error {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// pullingImage says whether the pod is still downloading its image: the
+// first sign-in on a machine fetches the whole agent image.
+func pullingImage(p *corev1.Pod) bool {
+	for _, cs := range p.Status.ContainerStatuses {
+		if w := cs.State.Waiting; w != nil && w.Reason == "ContainerCreating" {
+			return true
+		}
+	}
+	return p.Status.Phase == corev1.PodPending && len(p.Status.ContainerStatuses) == 0 && p.Spec.NodeName != ""
 }
 
 // waitingReason names a start failure that will not fix itself.

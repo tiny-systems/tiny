@@ -82,8 +82,9 @@ const (
 
 // SignIn stages.
 const (
-	SignInStarting = sessions.SignInStarting
-	SignInWaiting  = sessions.SignInWaiting
+	SignInStarting    = sessions.SignInStarting
+	SignInDownloading = sessions.SignInDownloading
+	SignInWaiting     = sessions.SignInWaiting
 )
 
 // ErrNoProxy means the allow-list proxy is not running, so there are no

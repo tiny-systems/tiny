@@ -69,7 +69,7 @@ func TestSignInRefusesHostsTheAllowListBlocks(t *testing.T) {
 	s, c := modelAuthStore(t, switchboard(map[string]string{"egress": trueWord, "egressProxy": trueWord}), allow)
 	_, _, err := s.SignIn(context.Background(), workload.AgentGemini, SignInOpts{Open: func(string) error { return nil }})
 	var missing *MissingHostsError
-	if !errors.As(err, &missing) || strings.Join(missing.Hosts, ",") != "oauth2.googleapis.com" {
+	if !errors.As(err, &missing) || strings.Join(missing.Hosts, ",") != "oauth2.googleapis.com,cloudcode-pa.googleapis.com" {
 		t.Fatalf("err = %v", err)
 	}
 	pods := &corev1.PodList{}
