@@ -25,11 +25,14 @@ export PATH="$TINY_HOME/bin:$PATH"
 
 WORKSPACE=/workspace
 MARKER="$WORKSPACE/.tiny/started"
-# Behind the model gateway or with federation, the pod spec blanks the
-# Claude credential names so a key in tiny-agent-env can't reach this
-# container. Unset the blanks: an empty token is not the same as none to
+# The pod spec blanks credential names this container must not hold: the
+# Claude ones behind the model gateway or with federation, and every other
+# agent's sign-in (a Claude session never holds the Google or ChatGPT
+# login). Unset the blanks: an empty token is not the same as none to
 # every tool.
-for v in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN; do
+for v in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN \
+         TINY_CODEX_AUTH_JSON OPENAI_API_KEY \
+         TINY_GEMINI_OAUTH_JSON GEMINI_API_KEY; do
   eval "[ -n \"\${$v:-}\" ]" || unset "$v"
 done
 AGENT="${TINY_AGENT:-claude}"

@@ -101,3 +101,33 @@ func TestInjectCopiesNodeOnlyForGemini(t *testing.T) {
 		t.Fatalf("gemini session: %s", got)
 	}
 }
+
+// tiny-agent-env reaches every session whole; each one blanks the other
+// agents' sign-ins so a Claude session never holds the Google login.
+func TestSessionHoldsOnlyItsOwnAgentsCredentials(t *testing.T) {
+	blanked := func(s *agentsv1.Session) map[string]bool {
+		out := map[string]bool{}
+		for _, c := range podFor(t, s).Containers {
+			if c.Name != "agent" {
+				continue
+			}
+			for _, e := range c.Env {
+				if e.Value == "" && e.ValueFrom == nil {
+					out[e.Name] = true
+				}
+			}
+		}
+		return out
+	}
+	claude := testSession("c1")
+	b := blanked(claude)
+	if !b["TINY_GEMINI_OAUTH_JSON"] || !b["TINY_CODEX_AUTH_JSON"] || !b["GEMINI_API_KEY"] || b["CLAUDE_CODE_OAUTH_TOKEN"] {
+		t.Fatalf("claude session blanks %v", b)
+	}
+	gemini := testSession("g1")
+	gemini.Spec.Agent = AgentGemini
+	b = blanked(gemini)
+	if b["TINY_GEMINI_OAUTH_JSON"] || b["GEMINI_API_KEY"] || !b["CLAUDE_CODE_OAUTH_TOKEN"] || !b["OPENAI_API_KEY"] {
+		t.Fatalf("gemini session blanks %v", b)
+	}
+}

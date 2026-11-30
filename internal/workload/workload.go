@@ -464,7 +464,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 					{Name: "http_proxy", Value: proxyEnv},
 					{Name: "NO_PROXY", Value: noProxyList(proxyEnv, proxyIP)},
 					{Name: "no_proxy", Value: noProxyList(proxyEnv, proxyIP)},
-				}, mcpEnv(s.Spec.MCPServers)...),
+				}, append(mcpEnv(s.Spec.MCPServers), otherAgentsBlanked(s, command)...)...),
 				VolumeMounts: agentMounts(workspace, tinyHome, envSecret),
 			},
 			{
@@ -751,6 +751,42 @@ func sessionModelAuth(pod *corev1.PodSpec, s *agentsv1.Session, command bool, cf
 	return modelAuth(pod, cfg, proxyIP)
 }
 
+// agentCredentials are the names each agent signs in with, as tiny-agent-env
+// holds them. The Secret reaches every session whole (envFrom), so a
+// session's container blanks the names that belong to the other agents: a
+// Claude session never holds the Google or ChatGPT login, and so on. The
+// entrypoint unsets the blanks.
+var agentCredentials = map[string][]string{
+	AgentClaude: {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
+	AgentCodex:  {"TINY_CODEX_AUTH_JSON", "OPENAI_API_KEY"},
+	AgentGemini: {"TINY_GEMINI_OAUTH_JSON", "GEMINI_API_KEY"},
+}
+
+// otherAgentsBlanked is the blank env that keeps the other agents'
+// credentials out of this session's container. Command sessions get no
+// credentials at all, so there is nothing to blank. Claude sessions keep
+// the Claude names to modelAuth, which blanks them itself behind the
+// gateway or federation.
+func otherAgentsBlanked(s *agentsv1.Session, command bool) []corev1.EnvVar {
+	if command {
+		return nil
+	}
+	mine := s.Spec.Agent
+	if mine == "" {
+		mine = AgentClaude
+	}
+	var out []corev1.EnvVar
+	for _, agent := range []string{AgentClaude, AgentCodex, AgentGemini} {
+		if agent == mine {
+			continue
+		}
+		for _, name := range agentCredentials[agent] {
+			out = append(out, corev1.EnvVar{Name: name, Value: ""})
+		}
+	}
+	return out
+}
+
 // injectScript copies the payload into /tiny: its children, not the dir,
 // since the mountpoint's own metadata is not ours to set. node/ (Node and
 // the Gemini CLI, a few hundred MB) goes only to gemini sessions, so the
@@ -762,12 +798,16 @@ func injectScript(s *agentsv1.Session) string {
 	return `for f in /opt/tiny/*; do [ "$f" = /opt/tiny/node ] || cp -a "$f" /tiny/; done`
 }
 
-// AgentGemini is the agent name that runs Google's Gemini CLI.
-const AgentGemini = "gemini"
+// Agent names (spec.agent; empty means claude).
+const (
+	AgentClaude = "claude"
+	AgentCodex  = "codex"
+	AgentGemini = "gemini"
+)
 
 // runsClaude reports whether the session's agent is Claude Code, the only
 // agent the gateway and federation sign in.
-func runsClaude(s *agentsv1.Session) bool { return s.Spec.Agent == "" || s.Spec.Agent == "claude" }
+func runsClaude(s *agentsv1.Session) bool { return s.Spec.Agent == "" || s.Spec.Agent == AgentClaude }
 
 // modelAuth keeps the Claude credential out of the agent container when
 // the namespace asks for it. Federation wins over the gateway: it stores
