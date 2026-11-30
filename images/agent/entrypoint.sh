@@ -546,7 +546,7 @@ fi
   while :; do
     "$TINY_HOME/bin/tiny-notify" --usage 2>/dev/null
     # Claude, codex and gemini word their limit banners differently.
-    LIMIT_NOW=$(tmux capture-pane -t main -p 2>/dev/null | grep -io "usage limit reached[^]*\|hit your usage limit[^]*\|exhausted your [a-z ]*quota[^]*" | tail -1)
+    LIMIT_NOW=$(tmux capture-pane -t main -p 2>/dev/null | grep -io "usage limit reached.*\|hit your usage limit.*\|exhausted your [a-z ]*quota.*" | tail -1)
     if [ "$LIMIT_NOW" != "$LIMIT_LAST" ]; then
       "$TINY_HOME/bin/tiny-notify" --limit "$LIMIT_NOW" 2>/dev/null && LIMIT_LAST="$LIMIT_NOW"
     fi
