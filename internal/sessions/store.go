@@ -7,6 +7,7 @@ package sessions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -529,6 +530,14 @@ func (s *Store) setAllPaused(ctx context.Context, pause bool) (int, error) {
 
 func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) error {
 	depName := name + "-agent" // workload.DeploymentName(session)
+	var route workload.EgressRoute
+	if replicas > 0 {
+		r, err := workload.CurrentEgress(ctx, s.Kube.Client, s.Kube.Namespace)
+		if err != nil {
+			return err
+		}
+		route = r
+	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		dep := &appsv1.Deployment{}
 		if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: depName}, dep); err != nil {
@@ -539,6 +548,8 @@ func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) 
 			// Waking: move off a moving default tag onto this client's
 			// release, or the helper downloads the agent image again.
 			workload.RefreshImages(workload.ResolveImages(ctx, s.Kube.Client, s.Kube.Namespace), &dep.Spec.Template.Spec)
+			// And onto the garden's internet route as it is now.
+			workload.RefreshEgress(route, s.Kube.Namespace, &dep.Spec.Template.Spec)
 		}
 		return s.Kube.Client.Update(ctx, dep)
 	})
@@ -775,7 +786,47 @@ func (s *Store) SaveSettings(ctx context.Context, ns NamespaceSettings) error {
 	if err := s.Kube.Client.Update(ctx, existing); err != nil {
 		return err
 	}
-	return s.applyAddons(ctx, ns)
+	if err := s.applyAddons(ctx, ns); err != nil {
+		return err
+	}
+	return s.refreshEgress(ctx)
+}
+
+// refreshEgress moves every session onto the namespace's internet route
+// as it stands. A helper keeps the pod it was made with, so switching
+// the allow-list on would otherwise cut off every helper already in the
+// garden. A running helper restarts once and resumes its conversation;
+// a paused one picks the change up when it wakes.
+func (s *Store) refreshEgress(ctx context.Context) error {
+	route, err := workload.CurrentEgress(ctx, s.Kube.Client, s.Kube.Namespace)
+	if err != nil {
+		return err
+	}
+	deps := &appsv1.DeploymentList{}
+	if err := s.Kube.Client.List(ctx, deps, client.InNamespace(s.Kube.Namespace), client.HasLabels{workload.SessionLabel}); err != nil {
+		return err
+	}
+	var errs []error
+	for i := range deps.Items {
+		key := client.ObjectKeyFromObject(&deps.Items[i])
+		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			dep := &appsv1.Deployment{}
+			if err := s.Kube.Client.Get(ctx, key, dep); err != nil {
+				return err
+			}
+			if !workload.RefreshEgress(route, s.Kube.Namespace, &dep.Spec.Template.Spec) {
+				return nil
+			}
+			return s.Kube.Client.Update(ctx, dep)
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key.Name, err))
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("settings saved, but some helpers keep their old internet route: %w", errors.Join(errs...))
+	}
+	return nil
 }
 
 // ReapplyAddons makes the namespace's add-ons match the switchboard as it
@@ -788,7 +839,10 @@ func (s *Store) ReapplyAddons(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.applyAddons(ctx, ns)
+	if err := s.applyAddons(ctx, ns); err != nil {
+		return err
+	}
+	return s.refreshEgress(ctx)
 }
 
 // applyAddons makes the cluster match the switchboard — done HERE, by the

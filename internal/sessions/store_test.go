@@ -349,3 +349,38 @@ func TestCreateRefusesWhenTheClusterPrunesAField(t *testing.T) {
 		t.Fatal("a workload was created for a refused session")
 	}
 }
+
+// Switching the allow-list on must not cut off the helpers already in the
+// garden: each one's pod moves onto the proxy (it restarts once).
+func TestRefreshEgressRewiresExistingHelpers(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{agentsv1.AddToScheme, appsv1.AddToScheme, corev1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one := int32(1)
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "root-agent", Labels: map[string]string{workload.SessionLabel: "root"}},
+		Spec: appsv1.DeploymentSpec{Replicas: &one, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+			Containers: []corev1.Container{{Name: agentContainer, Env: []corev1.EnvVar{{Name: "HTTPS_PROXY"}, {Name: "NO_PROXY"}}}},
+		}}},
+	}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: settingsCM}, Data: map[string]string{keyEgress: trueWord, keyEgressProxy: trueWord}}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "tiny-egress"}, Spec: corev1.ServiceSpec{ClusterIP: "10.43.1.2"}}
+	fc := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(dep, cm, svc).Build()
+	s := &Store{Kube: &kube.Client{Client: fc, Namespace: "agents"}}
+
+	if err := s.refreshEgress(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var d appsv1.Deployment
+	_ = fc.Get(t.Context(), client.ObjectKey{Namespace: "agents", Name: "root-agent"}, &d)
+	pod := d.Spec.Template.Spec
+	if got := pod.Containers[0].Env[0].Value; got != "http://10.43.1.2:3128" {
+		t.Fatalf("HTTPS_PROXY = %q, want the garden's proxy", got)
+	}
+	if pod.DNSConfig == nil || pod.DNSConfig.Nameservers[0] != "10.43.1.2" {
+		t.Fatalf("DNS = %+v, want the proxy as resolver", pod.DNSConfig)
+	}
+}

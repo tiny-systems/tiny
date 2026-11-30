@@ -693,7 +693,7 @@ func serviceIP(ctx context.Context, c client.Client, ns, name string) (string, e
 func proxyVars(proxyEnv, proxyIP string) []corev1.EnvVar {
 	noProxy := noProxyList(proxyEnv, proxyIP)
 	return []corev1.EnvVar{
-		{Name: "HTTPS_PROXY", Value: proxyEnv},
+		{Name: envHTTPSProxy, Value: proxyEnv},
 		{Name: "https_proxy", Value: proxyEnv},
 		{Name: "HTTP_PROXY", Value: proxyEnv},
 		{Name: "http_proxy", Value: proxyEnv},

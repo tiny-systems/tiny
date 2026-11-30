@@ -138,7 +138,8 @@ JSON
 fi
 
 # The attention hooks — the safety net when the model asks in the shell
-# instead of calling ask_human. Written every start so an image upgrade can
+# instead of calling ask_human. StopFailure is a turn that ended on an API
+# error: without it the helper sat on "Working" forever. Written every start so an image upgrade can
 # evolve the wiring; user settings merge over.
 cat > "$CLAUDE_CONFIG_DIR/settings.json" <<'JSON'
 {
@@ -153,6 +154,10 @@ cat > "$CLAUDE_CONFIG_DIR/settings.json" <<'JSON'
           "command": "TINY_NOTIFY_PLACEHOLDER 'The agent is waiting for your input.'" } ] }
     ],
     "Stop": [
+      { "hooks": [ { "type": "command",
+          "command": "TINY_NOTIFY_PLACEHOLDER --stop" } ] }
+    ],
+    "StopFailure": [
       { "hooks": [ { "type": "command",
           "command": "TINY_NOTIFY_PLACEHOLDER --stop" } ] }
     ]
