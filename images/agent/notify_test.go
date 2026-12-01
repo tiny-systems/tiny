@@ -228,3 +228,58 @@ func TestToDeliver(t *testing.T) {
 		t.Fatalf("next turn: %v", got)
 	}
 }
+
+func TestNextAfter(t *testing.T) {
+	// Monday 2026-11-30 10:00 UTC.
+	mon := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		sc   schedule
+		want string
+	}{
+		{"later today", schedule{At: "17:30"}, "2026-11-30T17:30:00Z"},
+		{"tomorrow", schedule{At: "09:00"}, "2026-12-01T09:00:00Z"},
+		{"weekdays from friday", schedule{At: "09:00", Days: []int{1, 2, 3, 4, 5}}, "2026-12-01T09:00:00Z"},
+		{"sundays", schedule{At: "08:00", Days: []int{0}}, "2026-12-06T08:00:00Z"},
+		{"in a time zone", schedule{At: "09:00", TZ: "Europe/Kyiv"}, "2026-12-01T07:00:00Z"},
+		{"every two hours", schedule{EveryMinutes: 120}, "2026-11-30T12:00:00Z"},
+	}
+	for _, c := range cases {
+		got, ok := nextAfter(c.sc, mon)
+		if !ok || got.UTC().Format(time.RFC3339) != c.want {
+			t.Errorf("%s: %v %v, want %s", c.name, got.UTC(), ok, c.want)
+		}
+	}
+	fri := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	if got, _ := nextAfter(schedule{At: "09:00", Days: []int{1, 2, 3, 4, 5}}, fri); got.Weekday() != time.Monday {
+		t.Errorf("weekdays after friday: %v", got)
+	}
+	if _, ok := nextAfter(schedule{At: "nine"}, mon); ok {
+		t.Error("a bad time parsed")
+	}
+}
+
+// A new schedule only starts its clock; it goes once its time comes, then
+// waits for the next; a paused one never goes.
+func TestDueSchedule(t *testing.T) {
+	schedulesPath = filepath.Join(t.TempDir(), "schedules.json")
+	list := []schedule{
+		{ID: "a", Text: "check CI", EveryMinutes: 60},
+		{ID: "b", Text: "paused", EveryMinutes: 15, Paused: true},
+	}
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if _, ok := dueSchedule(list, now); ok {
+		t.Fatal("went on first sight")
+	}
+	if _, ok := dueSchedule(list, now.Add(59*time.Minute)); ok {
+		t.Fatal("went early")
+	}
+	m, ok := dueSchedule(list, now.Add(61*time.Minute))
+	if !ok || m.Text != "check CI" || !m.Queued || m.schedule != "a" {
+		t.Fatalf("due = %+v %v", m, ok)
+	}
+	markFired("a", now.Add(61*time.Minute))
+	if _, ok := dueSchedule(list, now.Add(90*time.Minute)); ok {
+		t.Fatal("went twice")
+	}
+}

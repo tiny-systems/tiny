@@ -92,6 +92,13 @@ type SessionSpec struct {
 	// everything between. Delivered entries are pruned by the writer.
 	// +optional
 	Inbox []InboxMessage `json:"inbox,omitempty"`
+	// Schedules are messages the session's own pod types into the agent
+	// on a clock: daily at a time, or every so many minutes. A schedule
+	// due mid-turn goes when the turn ends; one missed while the session
+	// rested goes once when it wakes.
+	// +kubebuilder:validation:MaxItems=20
+	// +optional
+	Schedules []Schedule `json:"schedules,omitempty"`
 	// MCPServers are extra MCP servers the agent registers next to tiny's
 	// own. Reaches the entrypoint as TINY_MCP_CONFIG (claude) and
 	// TINY_CODEX_MCP_ARGS (codex).
@@ -146,6 +153,35 @@ type InboxMessage struct {
 	// mid-turn; queued messages go one per turn, oldest first.
 	// +optional
 	Queued bool `json:"queued,omitempty"`
+}
+
+// Schedule is one recurring message. Set At (with Days to pick weekdays)
+// or EveryMinutes, not both.
+type Schedule struct {
+	// +kubebuilder:validation:MinLength=1
+	ID string `json:"id"`
+	// +kubebuilder:validation:MinLength=1
+	Text string `json:"text"`
+	// At is a time of day, "15:04", in TZ.
+	// +kubebuilder:validation:Pattern=`^([01][0-9]|2[0-3]):[0-5][0-9]$`
+	// +optional
+	At string `json:"at,omitempty"`
+	// Days limits At to these weekdays, 0 Sunday to 6 Saturday; empty is
+	// every day.
+	// +kubebuilder:validation:items:Minimum=0
+	// +kubebuilder:validation:items:Maximum=6
+	// +optional
+	Days []int `json:"days,omitempty"`
+	// EveryMinutes repeats the message this many minutes apart.
+	// +kubebuilder:validation:Minimum=15
+	// +optional
+	EveryMinutes int `json:"everyMinutes,omitempty"`
+	// TZ is the IANA time zone At is read in; empty is UTC.
+	// +optional
+	TZ string `json:"tz,omitempty"`
+	// Paused keeps the schedule without sending it.
+	// +optional
+	Paused bool `json:"paused,omitempty"`
 }
 
 // SessionResources is the deliberately small resource ask: one CPU figure,

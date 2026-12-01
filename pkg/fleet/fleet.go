@@ -105,6 +105,10 @@ var ErrDelivered = sessions.ErrDelivered
 // (Client.QueueText); the message went at once.
 var ErrQueueUnsupported = sessions.ErrQueueUnsupported
 
+// ErrScheduleUnsupported is a cluster too old for schedules
+// (Client.AddSchedule).
+var ErrScheduleUnsupported = sessions.ErrScheduleUnsupported
+
 // ShellContainer is the container to name in ShellStream when the shell
 // runs in the inspection pod EnsureShellPod starts.
 const ShellContainer = sessions.ShellContainer

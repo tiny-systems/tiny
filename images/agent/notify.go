@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // schedules read their time zone in any image
 )
 
 const (
@@ -568,6 +569,8 @@ type inboxMessage struct {
 	ID     string `json:"id"`
 	Text   string `json:"text"`
 	Queued bool   `json:"queued"`
+	// schedule is the schedule this message comes from, if any.
+	schedule string
 }
 
 const turnBusy = "busy"
@@ -655,7 +658,8 @@ func deliverInbox() {
 	}
 	var session struct {
 		Spec struct {
-			Inbox []inboxMessage `json:"inbox"`
+			Inbox     []inboxMessage `json:"inbox"`
+			Schedules []schedule     `json:"schedules"`
 		} `json:"spec"`
 		Status struct {
 			Turn string `json:"turn"`
@@ -664,7 +668,7 @@ func deliverInbox() {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&session); err != nil {
 		return
 	}
-	if len(session.Spec.Inbox) == 0 {
+	if len(session.Spec.Inbox) == 0 && len(session.Spec.Schedules) == 0 {
 		return
 	}
 
@@ -691,7 +695,14 @@ func deliverInbox() {
 		return // not accepting input yet; retry next tick
 	}
 	idle := session.Status.Turn != turnBusy && !recentlyQueued(time.Now())
-	for _, msg := range toDeliver(session.Spec.Inbox, delivered, idle) {
+	msgs := toDeliver(session.Spec.Inbox, delivered, idle)
+	// A due schedule is a queued message: it waits for the turn to end.
+	if idle && !slices.ContainsFunc(msgs, func(m inboxMessage) bool { return m.Queued }) {
+		if m, ok := dueSchedule(session.Spec.Schedules, time.Now()); ok {
+			msgs = append(msgs, m)
+		}
+	}
+	for _, msg := range msgs {
 		if msg.Queued {
 			_ = os.WriteFile(queueSentPath, nil, 0o644)
 		}
@@ -707,5 +718,87 @@ func deliverInbox() {
 		}
 		_, _ = fmt.Fprintln(f, msg.ID)
 		_ = f.Close()
+		if msg.schedule != "" {
+			markFired(msg.schedule, time.Now())
+		}
 	}
+}
+
+// schedule is one spec.schedules entry (api/v1alpha1.Schedule).
+type schedule struct {
+	ID           string `json:"id"`
+	Text         string `json:"text"`
+	At           string `json:"at"`
+	Days         []int  `json:"days"`
+	EveryMinutes int    `json:"everyMinutes"`
+	TZ           string `json:"tz"`
+	Paused       bool   `json:"paused"`
+}
+
+// schedulesPath keeps when each schedule last went (id -> time), on the
+// workspace so a new pod neither repeats nor forgets one.
+var schedulesPath = "/workspace/.tiny/schedules.json"
+
+func readFired() map[string]time.Time {
+	fired := map[string]time.Time{}
+	if raw, err := os.ReadFile(schedulesPath); err == nil {
+		_ = json.Unmarshal(raw, &fired)
+	}
+	return fired
+}
+
+func markFired(id string, at time.Time) {
+	fired := readFired()
+	fired[id] = at
+	if raw, err := json.Marshal(fired); err == nil {
+		_ = os.WriteFile(schedulesPath, raw, 0o644)
+	}
+}
+
+// dueSchedule is the first schedule whose next time since it last went
+// has come, as a queued message. A schedule seen for the first time only
+// starts its clock, so a new one never goes at once.
+func dueSchedule(list []schedule, now time.Time) (inboxMessage, bool) {
+	fired := readFired()
+	for _, sc := range list {
+		if sc.Paused || strings.TrimSpace(sc.Text) == "" {
+			continue
+		}
+		last, seen := fired[sc.ID]
+		if !seen {
+			markFired(sc.ID, now)
+			continue
+		}
+		if next, ok := nextAfter(sc, last); ok && !next.After(now) {
+			id := fmt.Sprintf("sched-%s-%d", sc.ID, now.Unix())
+			return inboxMessage{ID: id, Text: sc.Text, Queued: true, schedule: sc.ID}, true
+		}
+	}
+	return inboxMessage{}, false
+}
+
+// nextAfter is when a schedule next goes after t.
+func nextAfter(sc schedule, t time.Time) (time.Time, bool) {
+	if sc.EveryMinutes > 0 {
+		return t.Add(time.Duration(sc.EveryMinutes) * time.Minute), true
+	}
+	at, err := time.Parse("15:04", sc.At)
+	if err != nil {
+		return time.Time{}, false
+	}
+	loc := time.UTC
+	if sc.TZ != "" {
+		if l, err := time.LoadLocation(sc.TZ); err == nil {
+			loc = l
+		}
+	}
+	local := t.In(loc)
+	for d := range 8 {
+		day := local.AddDate(0, 0, d)
+		c := time.Date(day.Year(), day.Month(), day.Day(), at.Hour(), at.Minute(), 0, 0, loc)
+		if c.After(t) && (len(sc.Days) == 0 || slices.Contains(sc.Days, int(c.Weekday()))) {
+			return c, true
+		}
+	}
+	return time.Time{}, false
 }

@@ -188,6 +188,54 @@ spec:
                 maxLength: 253
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                 type: string
+              schedules:
+                description: |-
+                  Schedules are messages the session's own pod types into the agent
+                  on a clock: daily at a time, or every so many minutes. A schedule
+                  due mid-turn goes when the turn ends; one missed while the session
+                  rested goes once when it wakes.
+                items:
+                  description: |-
+                    Schedule is one recurring message. Set At (with Days to pick weekdays)
+                    or EveryMinutes, not both.
+                  properties:
+                    at:
+                      description: At is a time of day, "15:04", in TZ.
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                    days:
+                      description: |-
+                        Days limits At to these weekdays, 0 Sunday to 6 Saturday; empty is
+                        every day.
+                      items:
+                        maximum: 6
+                        minimum: 0
+                        type: integer
+                      type: array
+                    everyMinutes:
+                      description: EveryMinutes repeats the message this many minutes
+                        apart.
+                      minimum: 15
+                      type: integer
+                    id:
+                      minLength: 1
+                      type: string
+                    paused:
+                      description: Paused keeps the schedule without sending it.
+                      type: boolean
+                    text:
+                      minLength: 1
+                      type: string
+                    tz:
+                      description: TZ is the IANA time zone At is read in; empty is
+                        UTC.
+                      type: string
+                  required:
+                  - id
+                  - text
+                  type: object
+                maxItems: 20
+                type: array
               task:
                 description: |-
                   Task the agent starts with. Optional — a session without one boots
