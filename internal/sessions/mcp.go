@@ -51,3 +51,10 @@ func withMCPEnv(env []corev1.EnvVar, servers []agentsv1.MCPServer) []corev1.EnvV
 	env = slices.DeleteFunc(env, func(e corev1.EnvVar) bool { return slices.Contains(workload.MCPEnvNames, e.Name) })
 	return append(env, workload.MCPEnv(servers)...)
 }
+
+// ForwardMCPSignIn forwards the sign-in return port of the session's
+// i-th MCP server from this machine into its pod, until ctx ends, so a
+// browser sign-in started there can finish here.
+func (s *Store) ForwardMCPSignIn(ctx context.Context, pod string, i int) error {
+	return s.forwardPort(ctx, pod, MCPCallbackPort(i))
+}
