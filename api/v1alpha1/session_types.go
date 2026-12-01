@@ -142,6 +142,10 @@ type MCPServer struct {
 type InboxMessage struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
+	// Queued waits for the agent's turn to end instead of reaching it
+	// mid-turn; queued messages go one per turn, oldest first.
+	// +optional
+	Queued bool `json:"queued,omitempty"`
 }
 
 // SessionResources is the deliberately small resource ask: one CPU figure,

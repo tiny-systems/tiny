@@ -1060,6 +1060,16 @@ func (s *Store) Broadcast(ctx context.Context, text string) (delivered []string,
 // own pod delivers it into the agent's prompt and replays anything
 // undelivered after a restart. Nothing is written on sand.
 func (s *Store) SendText(ctx context.Context, session, text string) error {
+	return s.sendText(ctx, session, text, false)
+}
+
+// QueueText is SendText for after the agent's current turn: the message
+// waits in the inbox until the turn ends, then goes alone.
+func (s *Store) QueueText(ctx context.Context, session, text string) error {
+	return s.sendText(ctx, session, text, true)
+}
+
+func (s *Store) sendText(ctx context.Context, session, text string, queued bool) error {
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("empty message")
 	}
@@ -1071,8 +1081,9 @@ func (s *Store) SendText(ctx context.Context, session, text string) error {
 			return err
 		}
 		se.Spec.Inbox = append(se.Spec.Inbox, agentsv1.InboxMessage{
-			ID:   fmt.Sprintf("m-%d", time.Now().UnixNano()),
-			Text: text,
+			ID:     fmt.Sprintf("m-%d", time.Now().UnixNano()),
+			Text:   text,
+			Queued: queued,
 		})
 		// The mailbox is not a log: keep the tail, the pod prunes nothing.
 		if len(se.Spec.Inbox) > 20 {

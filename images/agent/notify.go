@@ -563,6 +563,47 @@ func promptReady(tmux string) bool {
 		strings.Contains(screen, "YOLO mode") // gemini's footer
 }
 
+// inboxMessage is one spec.inbox entry.
+type inboxMessage struct {
+	ID     string `json:"id"`
+	Text   string `json:"text"`
+	Queued bool   `json:"queued"`
+}
+
+const turnBusy = "busy"
+
+// queueSentPath is touched when a queued message is typed in. Status.turn
+// turns busy a moment after the prompt lands; until then the next queued
+// message must not follow it in.
+var queueSentPath = "/workspace/.tiny/queue-sent"
+
+const queueSettle = 30 * time.Second
+
+func recentlyQueued(now time.Time) bool {
+	st, err := os.Stat(queueSentPath)
+	return err == nil && now.Sub(st.ModTime()) < queueSettle
+}
+
+// toDeliver picks the inbox messages to type in now, in order. A queued
+// message waits for the turn to end, and goes alone: the next one waits
+// for the turn this one starts.
+func toDeliver(inbox []inboxMessage, delivered map[string]bool, idle bool) []inboxMessage {
+	var out []inboxMessage
+	for _, msg := range inbox {
+		if delivered[msg.ID] || strings.TrimSpace(msg.Text) == "" {
+			continue
+		}
+		if msg.Queued {
+			if !idle {
+				continue
+			}
+			idle = false
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
 // deliverInbox fetches this session's spec.inbox from the API (raw HTTPS,
 // serviceaccount token — no client-go in this tiny binary), types every
 // undelivered message into the agent's prompt, and records delivered ids on
@@ -614,11 +655,11 @@ func deliverInbox() {
 	}
 	var session struct {
 		Spec struct {
-			Inbox []struct {
-				ID   string `json:"id"`
-				Text string `json:"text"`
-			} `json:"inbox"`
+			Inbox []inboxMessage `json:"inbox"`
 		} `json:"spec"`
+		Status struct {
+			Turn string `json:"turn"`
+		} `json:"status"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&session); err != nil {
 		return
@@ -649,9 +690,10 @@ func deliverInbox() {
 	if !promptReady(tmux) {
 		return // not accepting input yet; retry next tick
 	}
-	for _, msg := range session.Spec.Inbox {
-		if delivered[msg.ID] || strings.TrimSpace(msg.Text) == "" {
-			continue
+	idle := session.Status.Turn != turnBusy && !recentlyQueued(time.Now())
+	for _, msg := range toDeliver(session.Spec.Inbox, delivered, idle) {
+		if msg.Queued {
+			_ = os.WriteFile(queueSentPath, nil, 0o644)
 		}
 		if err := exec.Command(tmux, "send-keys", "-t", "main", "-l", "--", msg.Text).Run(); err != nil {
 			return // tmux not up yet; retry next tick

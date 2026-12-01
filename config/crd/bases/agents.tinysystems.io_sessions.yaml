@@ -95,6 +95,11 @@ spec:
                   properties:
                     id:
                       type: string
+                    queued:
+                      description: |-
+                        Queued waits for the agent's turn to end instead of reaching it
+                        mid-turn; queued messages go one per turn, oldest first.
+                      type: boolean
                     text:
                       type: string
                   required:

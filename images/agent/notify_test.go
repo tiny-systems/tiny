@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +198,33 @@ func TestSaidDone(t *testing.T) {
 		if saidDone(text) != want {
 			t.Errorf("saidDone(%q) = %v", text, !want)
 		}
+	}
+}
+
+// Queued messages wait for the turn to end and go one per turn; plain
+// messages go at once.
+func TestToDeliver(t *testing.T) {
+	inbox := []inboxMessage{
+		{ID: "a", Text: "done already"},
+		{ID: "b", Text: "next, after the turn", Queued: true},
+		{ID: "c", Text: "steer now"},
+		{ID: "d", Text: "after that", Queued: true},
+	}
+	ids := func(ms []inboxMessage) (out []string) {
+		for _, m := range ms {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	done := map[string]bool{"a": true}
+	if got := ids(toDeliver(inbox, done, false)); !slices.Equal(got, []string{"c"}) {
+		t.Fatalf("busy: %v", got)
+	}
+	if got := ids(toDeliver(inbox, done, true)); !slices.Equal(got, []string{"b", "c"}) {
+		t.Fatalf("idle: %v", got)
+	}
+	done["b"], done["c"] = true, true
+	if got := ids(toDeliver(inbox, done, true)); !slices.Equal(got, []string{"d"}) {
+		t.Fatalf("next turn: %v", got)
 	}
 }
