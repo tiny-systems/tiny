@@ -97,12 +97,25 @@ func main() {
 			}
 		}
 		// A turn with nothing to say still ends the turn.
+		markTurn(turnIdle)
 		body = map[string]string{keyMessage: summarize(text), keyReason: "stop"}
 	case "--busy":
 		// A prompt arrived: the agent is mid-turn until the next --stop.
 		// Prints nothing — UserPromptSubmit output would reach the model.
 		// Keep going counts its rounds from the person's last message.
 		_ = os.Remove(filepath.Join(tinyDir, keepGoingState))
+		markTurn(turnBusy)
+		body = map[string]string{keyReason: "busy"}
+	case "--working":
+		// A tool is about to run (PreToolUse). Turns that start without a
+		// prompt (a background task finishing, a resumed session) never
+		// fire UserPromptSubmit, so the helper read "Waiting" while it
+		// worked. Posts only when the turn was idle: one file read per
+		// tool call otherwise. Prints nothing, so the tool runs.
+		if readTurn() == turnBusy {
+			return
+		}
+		markTurn(turnBusy)
 		body = map[string]string{keyReason: "busy"}
 	default:
 		body = map[string]string{keyMessage: os.Args[1]}
@@ -801,4 +814,20 @@ func nextAfter(sc schedule, t time.Time) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// The turn as the hooks last saw it, so --working can tell when a turn
+// started without a prompt.
+const (
+	turnFileName = "turn"
+	turnIdle     = "idle"
+)
+
+func markTurn(state string) {
+	_ = os.WriteFile(filepath.Join(tinyDir, turnFileName), []byte(state), 0o644)
+}
+
+func readTurn() string {
+	b, _ := os.ReadFile(filepath.Join(tinyDir, turnFileName))
+	return strings.TrimSpace(string(b))
 }

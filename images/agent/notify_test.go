@@ -283,3 +283,20 @@ func TestDueSchedule(t *testing.T) {
 		t.Fatal("went twice")
 	}
 }
+
+func TestTurnFile(t *testing.T) {
+	old := tinyDir
+	tinyDir = t.TempDir()
+	defer func() { tinyDir = old }()
+	if readTurn() == turnBusy {
+		t.Fatal("a fresh pod reads busy")
+	}
+	markTurn(turnBusy)
+	if readTurn() != turnBusy {
+		t.Fatal("busy not kept")
+	}
+	markTurn(turnIdle)
+	if readTurn() != turnIdle {
+		t.Fatal("idle not kept")
+	}
+}
