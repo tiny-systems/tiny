@@ -347,9 +347,13 @@ watches a fleet screen, not this terminal.
   your job is done the moment the bundle is written — run
   `git bundle create /workspace/outbox/<branch-with-slashes-as-dashes>.bundle main..<branch>`
   and stop. Do not wait for a PR to appear, do not verify the push, do
-  not open more work: the courier outside the cluster turns the bundle
-  into a pull request. Committing without bundling leaves the work
-  stranded in the pod.
+  not open more work. A courier outside the cluster turns the bundle
+  into a pull request: either a scheduled job, or the person you work
+  for, with one click (Changes tab, Open pull request) in the Tiny
+  Systems app. You can't tell which, so when you report, say the branch
+  is waiting in the outbox to go to GitHub; never claim it was pushed
+  or that a pull request will open by itself. Committing without
+  bundling leaves the work stranded in the pod.
 MD
 fi
 
