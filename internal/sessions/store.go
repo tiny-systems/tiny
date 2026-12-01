@@ -189,12 +189,15 @@ func livePhase(p *corev1.Pod) (phase, pod, message string) {
 			if w.Message != "" {
 				msg += ": " + w.Message
 			}
-			return "stuck", p.Name, msg
+			return phaseStuck, p.Name, msg
 		}
 	}
 	for _, cs := range p.Status.ContainerStatuses {
 		if cs.Name == agentContainer {
 			switch {
+			case cs.State.Running != nil && restartLoop(cs, time.Now()):
+				msg := strings.TrimPrefix(strings.TrimSpace(cs.LastTerminationState.Terminated.Message), "tiny: ")
+				return phaseStuck, p.Name, "Keeps restarting: " + msg
 			case cs.State.Running != nil:
 				return string(agentsv1.SessionRunning), p.Name, ""
 			case cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0:
@@ -211,6 +214,23 @@ func livePhase(p *corev1.Pod) (phase, pod, message string) {
 	}
 	return strings.ToLower(string(p.Status.Phase)), p.Name, ""
 }
+
+// restartLoop is an agent that keeps exiting on an error it explained
+// (a handoff that never came, say) and being started again. It runs for
+// minutes between exits, so Kubernetes never calls it a crash loop and the
+// session would look like it works.
+func restartLoop(cs corev1.ContainerStatus, now time.Time) bool {
+	t := cs.LastTerminationState.Terminated
+	return cs.RestartCount >= 2 && t != nil && t.ExitCode != 0 &&
+		strings.TrimSpace(t.Message) != "" && now.Sub(t.FinishedAt.Time) < restartLoopWindow
+}
+
+// restartLoopWindow is how long after its last error exit a restarted
+// agent still counts as looping.
+const restartLoopWindow = 15 * time.Minute
+
+// phaseStuck is a session whose pod cannot get going.
+const phaseStuck = "stuck"
 
 // join builds the screen's truth from the two lists. Exposed for tests.
 func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[string]*corev1.Pod, now time.Time) *Snapshot {

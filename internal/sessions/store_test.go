@@ -384,3 +384,34 @@ func TestRefreshEgressRewiresExistingHelpers(t *testing.T) {
 		t.Fatalf("DNS = %+v, want the proxy as resolver", pod.DNSConfig)
 	}
 }
+
+// An agent that exits on an explained error every few minutes and is
+// started again reads as stuck with its reason, not as running.
+func TestLivePhaseRestartLoop(t *testing.T) {
+	pod := func(restarts int32, msg string, ago time.Duration) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "p"},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
+				Name:         agentContainer,
+				RestartCount: restarts,
+				State:        corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ExitCode: 1, Message: msg, FinishedAt: metav1.NewTime(time.Now().Add(-ago)),
+				}},
+			}}},
+		}
+	}
+	handoff := "tiny: handoff never arrived after 10 minutes"
+	if phase, _, msg := livePhase(pod(69, handoff, 5*time.Minute)); phase != "stuck" || msg != "Keeps restarting: handoff never arrived after 10 minutes" {
+		t.Fatalf("looping: %q %q", phase, msg)
+	}
+	for name, p := range map[string]*corev1.Pod{
+		"one restart":     pod(1, handoff, time.Minute),
+		"no reason (OOM)": pod(5, "", time.Minute),
+		"long ago":        pod(5, handoff, time.Hour),
+	} {
+		if phase, _, _ := livePhase(p); phase != string(agentsv1.SessionRunning) {
+			t.Errorf("%s: phase %q", name, phase)
+		}
+	}
+}
