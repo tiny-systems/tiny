@@ -52,7 +52,7 @@ func TestMCPEnvHTTPAndStdio(t *testing.T) {
 	if err := json.Unmarshal([]byte(cfg), &got); err != nil {
 		t.Fatal(err)
 	}
-	wantJSON := `{"mcpServers":{"bp":{"type":"http","url":"http://director:8080/mcp/run/abc"},"pw":{"command":"npx","args":["@playwright/mcp","--headless"]}}}`
+	wantJSON := `{"mcpServers":{"bp":{"type":"http","url":"http://director:8080/mcp/run/abc","oauth":{"callbackPort":47101}},"pw":{"command":"npx","args":["@playwright/mcp","--headless"]}}}`
 	if err := json.Unmarshal([]byte(wantJSON), &want); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +75,7 @@ func TestMCPEnvHTTPAndStdio(t *testing.T) {
 	}
 	wantGem := want.(map[string]any)["mcpServers"].(map[string]any)
 	wantGem["tiny"] = map[string]any{}
+	delete(wantGem["bp"].(map[string]any), "oauth") // Claude's sign-in port only
 	if !reflect.DeepEqual(gemGot, wantGem) {
 		t.Fatalf("TINY_GEMINI_MCP = %s", gem)
 	}

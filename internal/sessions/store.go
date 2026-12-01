@@ -420,6 +420,8 @@ type CreateOpts struct {
 	// Command makes a command session: no agent, the entrypoint runs this
 	// argv once (Agent must be empty or "command").
 	Command []string
+	// MCPServers are extra MCP servers the agent registers next to tiny's.
+	MCPServers []agentsv1.MCPServer
 }
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
@@ -444,6 +446,7 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	}
 	se.Spec.Unconfined = o.Unconfined
 	se.Spec.RuntimeClassName = o.RuntimeClass
+	se.Spec.MCPServers = o.MCPServers
 	if o.Name != "" {
 		se.Name = o.Name
 	} else {

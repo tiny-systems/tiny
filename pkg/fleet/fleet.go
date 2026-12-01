@@ -109,6 +109,10 @@ var ErrQueueUnsupported = sessions.ErrQueueUnsupported
 // (Client.AddSchedule).
 var ErrScheduleUnsupported = sessions.ErrScheduleUnsupported
 
+// MCPCallbackPort is where a session's agent waits for the browser after
+// signing in to its i-th MCP server.
+func MCPCallbackPort(i int) int { return sessions.MCPCallbackPort(i) }
+
 // ShellContainer is the container to name in ShellStream when the shell
 // runs in the inspection pod EnsureShellPod starts.
 const ShellContainer = sessions.ShellContainer
