@@ -97,6 +97,10 @@ const (
 // refusals to read.
 var ErrNoProxy = sessions.ErrNoProxy
 
+// ErrDelivered is a queued message that already went to the agent, so it
+// can no longer be taken back (Client.Unqueue, Client.SendQueuedNow).
+var ErrDelivered = sessions.ErrDelivered
+
 // ShellContainer is the container to name in ShellStream when the shell
 // runs in the inspection pod EnsureShellPod starts.
 const ShellContainer = sessions.ShellContainer
