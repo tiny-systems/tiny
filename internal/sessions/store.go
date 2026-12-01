@@ -1089,9 +1089,21 @@ func (s *Store) sendText(ctx context.Context, session, text string, queued bool)
 		if len(se.Spec.Inbox) > 20 {
 			se.Spec.Inbox = se.Spec.Inbox[len(se.Spec.Inbox)-20:]
 		}
-		return s.Kube.Client.Update(ctx, se)
+		if err := s.Kube.Client.Update(ctx, se); err != nil {
+			return err
+		}
+		// An older Session CRD drops the field without a word, and the
+		// message would go at once while the caller believes it waits.
+		if queued && !se.Spec.Inbox[len(se.Spec.Inbox)-1].Queued {
+			return ErrQueueUnsupported
+		}
+		return nil
 	})
 }
+
+// ErrQueueUnsupported is a cluster whose Session CRD predates queued
+// messages: the message was sent at once instead.
+var ErrQueueUnsupported = errors.New("this cluster's tiny is too old to hold a message for later, so it was sent at once; run tiny init to upgrade it")
 
 // UploadFile puts a local file into the session's workspace under
 // /workspace/uploads/ and drops an inbox line so the agent knows it

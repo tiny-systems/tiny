@@ -101,6 +101,10 @@ var ErrNoProxy = sessions.ErrNoProxy
 // can no longer be taken back (Client.Unqueue, Client.SendQueuedNow).
 var ErrDelivered = sessions.ErrDelivered
 
+// ErrQueueUnsupported is a cluster too old to hold a message for later
+// (Client.QueueText); the message went at once.
+var ErrQueueUnsupported = sessions.ErrQueueUnsupported
+
 // ShellContainer is the container to name in ShellStream when the shell
 // runs in the inspection pod EnsureShellPod starts.
 const ShellContainer = sessions.ShellContainer

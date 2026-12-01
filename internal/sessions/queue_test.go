@@ -1,12 +1,15 @@
 package sessions
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 	"github.com/tiny-systems/tiny/internal/kube"
@@ -51,5 +54,30 @@ func TestQueue(t *testing.T) {
 	}
 	if err := s.Unqueue(ctx, "s", got.Spec.Inbox[0].ID); !errors.Is(err, ErrDelivered) {
 		t.Fatalf("unqueue a plain message: %v", err)
+	}
+}
+
+// An old CRD prunes the queued flag; queuing then says the message went
+// at once instead of pretending it waits.
+func TestQueueOnOldCRD(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := agentsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	se := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "s"}}
+	base := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(se).Build()
+	fc := interceptor.NewClient(base, interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if s, ok := obj.(*agentsv1.Session); ok {
+				for i := range s.Spec.Inbox {
+					s.Spec.Inbox[i].Queued = false
+				}
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	})
+	s := &Store{Kube: &kube.Client{Client: fc, Namespace: "agents"}}
+	if err := s.QueueText(t.Context(), "s", "later"); !errors.Is(err, ErrQueueUnsupported) {
+		t.Fatalf("err = %v", err)
 	}
 }
