@@ -94,3 +94,56 @@ func parseFileList(out string, projectRoot bool) []FileEntry {
 	})
 	return list
 }
+
+// FolderSize is how much one browsable folder holds: Total is every file
+// under it, a project's .git excepted (that is Git); Dirs is each folder
+// directly inside it.
+type FolderSize struct {
+	Total int64            `json:"total"`
+	Git   int64            `json:"git,omitempty"`
+	Dirs  map[string]int64 `json:"dirs"`
+}
+
+// FolderSizes measures a folder with one du pass (bytes of file content,
+// as ListFiles reports a file's size). A big tree can take seconds, so
+// it's a call of its own, made after the listing shows.
+func (s *Store) FolderSizes(ctx context.Context, pod, rel string) (FolderSize, error) {
+	if pod == "" {
+		return FolderSize{}, fmt.Errorf("the helper has no running pod; resume it to see its files")
+	}
+	dir, err := WorkspacePath(rel)
+	if err != nil {
+		return FolderSize{}, err
+	}
+	var out, stderr strings.Builder
+	// du exits non-zero on a file it can't read but still prints the rest.
+	err = s.execStream(ctx, pod, agentContainer, []string{"du", "-b", "--max-depth=1", dir}, nil, &out, &stderr)
+	if out.Len() == 0 && err != nil {
+		return FolderSize{}, fmt.Errorf("measure %s: %s", rel, strings.TrimSpace(stderr.String()+" "+err.Error()))
+	}
+	return parseDu(out.String(), dir, dir == workspaceDir+"/"+projectFolder), nil
+}
+
+func parseDu(out, dir string, projectRoot bool) FolderSize {
+	fs := FolderSize{Dirs: map[string]int64{}}
+	for line := range strings.SplitSeq(out, "\n") {
+		size, p, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(size), 10, 64)
+		if err != nil {
+			continue
+		}
+		switch name := strings.TrimPrefix(p, dir+"/"); {
+		case p == dir:
+			fs.Total = n
+		case projectRoot && name == gitFolder:
+			fs.Git = n
+		default:
+			fs.Dirs[name] = n
+		}
+	}
+	fs.Total -= fs.Git
+	return fs
+}

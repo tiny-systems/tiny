@@ -55,6 +55,8 @@ type (
 	// FileEntry is one item of a folder in a session's workspace
 	// (Client.ListFiles).
 	FileEntry = sessions.FileEntry
+	// FolderSize is how much a workspace folder holds (Client.FolderSizes).
+	FolderSize = sessions.FolderSize
 	// Federation is the Claude Console rule a namespace signs agents in
 	// with (SetFederation, FederationState). None of its IDs is a secret.
 	Federation = settings.Federation

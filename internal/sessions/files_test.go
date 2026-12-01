@@ -63,3 +63,15 @@ func TestParseFileListFoldersFirstWithoutGit(t *testing.T) {
 		t.Errorf("outside the project root got %d entries, want 5", n)
 	}
 }
+
+func TestParseDu(t *testing.T) {
+	out := "4096\t/workspace/repo/src\n1000\t/workspace/repo/.git\n9096\t/workspace/repo\n"
+	fs := parseDu(out, "/workspace/repo", true)
+	if fs.Total != 8096 || fs.Git != 1000 || fs.Dirs["src"] != 4096 || len(fs.Dirs) != 1 {
+		t.Errorf("project: %+v", fs)
+	}
+	up := parseDu("10\t/workspace/uploads/a\n30\t/workspace/uploads\nbad line\n", "/workspace/uploads", false)
+	if up.Total != 30 || up.Git != 0 || up.Dirs["a"] != 10 {
+		t.Errorf("uploads: %+v", up)
+	}
+}
