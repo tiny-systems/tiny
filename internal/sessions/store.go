@@ -1263,3 +1263,19 @@ func (s *Store) AckOutboxBundle(ctx context.Context, pod, name string) error {
 		[]string{"mv", "/workspace/outbox/" + name, "/workspace/outbox/.done/"},
 		nil, io.Discard, io.Discard)
 }
+
+// gitBin is git, found on the PATH wherever it runs.
+const gitBin = "git"
+
+// RepoRemote is where the session's project came from: its git origin,
+// or "" without one. A helper started from a folder on a laptop has the
+// folder's origin.
+func (s *Store) RepoRemote(ctx context.Context, pod string) (string, error) {
+	var out strings.Builder
+	err := s.execStream(ctx, pod, agentContainer,
+		[]string{gitBin, "-C", "/workspace/repo", "remote", "get-url", "origin"}, nil, &out, io.Discard)
+	if err != nil {
+		return "", nil //nolint:nilerr // no origin is an answer, not a failure
+	}
+	return strings.TrimSpace(out.String()), nil
+}
