@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,5 +145,57 @@ func TestCodexPlan(t *testing.T) {
 	}
 	if _, ok := codexPlan(t.TempDir()); ok {
 		t.Fatal("plan from an empty home")
+	}
+}
+
+// Keep going sends Claude back only while switched on, and switches itself
+// off when Claude says DONE, after too many rounds, or when rounds stop
+// changing anything.
+func TestKeepGoing(t *testing.T) {
+	dir := t.TempDir()
+	flag := filepath.Join(dir, keepGoingFlag)
+	if _, ok := keepGoing(dir, "next I'll run the tests", "a"); ok {
+		t.Fatal("kept going while switched off")
+	}
+	on := func() { _ = os.WriteFile(flag, nil, 0o600); _ = os.Remove(filepath.Join(dir, keepGoingState)) }
+	off := func() bool { _, err := os.Stat(flag); return err != nil }
+
+	on()
+	if reason, ok := keepGoing(dir, "next I'll run the tests", "a"); !ok || !strings.Contains(reason, doneLine) {
+		t.Fatalf("not sent back: %q %v", reason, ok)
+	}
+	if _, ok := keepGoing(dir, "All tests pass.\n\n**DONE**", "b"); ok || !off() {
+		t.Fatal("kept going after DONE")
+	}
+
+	on()
+	for i := range keepGoingStuck {
+		if _, ok := keepGoing(dir, "same", "same"); !ok {
+			t.Fatalf("stopped after %d rounds", i)
+		}
+	}
+	if _, ok := keepGoing(dir, "same", "same"); ok || !off() {
+		t.Fatal("kept going while nothing changed")
+	}
+
+	on()
+	for i := range keepGoingRounds {
+		if _, ok := keepGoing(dir, "step", fmt.Sprint(i)); !ok {
+			t.Fatalf("stopped after %d rounds", i)
+		}
+	}
+	if _, ok := keepGoing(dir, "step", "last"); ok || !off() {
+		t.Fatal("kept going past the round limit")
+	}
+}
+
+func TestSaidDone(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Finished.\nDONE": true, "DONE.": true, "**done**": true, "`DONE`\n": true,
+		"Not DONE yet": false, "DONE\nbut one more thing": false, "": false,
+	} {
+		if saidDone(text) != want {
+			t.Errorf("saidDone(%q) = %v", text, !want)
+		}
 	}
 }

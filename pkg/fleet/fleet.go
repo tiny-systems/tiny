@@ -49,6 +49,9 @@ type (
 	Egress = sessions.Egress
 	// Refusal is one host the allow-list turned away.
 	Refusal = sessions.Refusal
+	// SearchHit is a message to or from an agent that holds a search
+	// (Client.SearchTranscripts).
+	SearchHit = sessions.SearchHit
 	// FileEntry is one item of a folder in a session's workspace
 	// (Client.ListFiles).
 	FileEntry = sessions.FileEntry

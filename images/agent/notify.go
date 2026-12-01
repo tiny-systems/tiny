@@ -5,7 +5,8 @@
 //
 //	tiny-notify <message> [reason]   plain event
 //	tiny-notify --busy               a prompt arrived: the turn starts
-//	tiny-notify --stop               read the Stop-hook JSON on stdin, pull
+//	tiny-notify --stop               read the Stop-hook JSON on stdin; keep
+//	                                 going if switched on, else pull
 //	                                 the tail of the agent's last turn from
 //	                                 the transcript, post it as the session's
 //	                                 live activity line
@@ -14,8 +15,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -81,11 +84,24 @@ func main() {
 		// A completed turn retires any pending resume-nudge: the next pod
 		// replacement may nudge again.
 		_ = os.Remove("/workspace/.tiny/nudge-pending")
+		hook := readStopHook(os.Stdin)
+		text := lastTurnText(hook.TranscriptPath)
+		// Keep going on its own: send Claude back to work instead of
+		// ending the turn. The turn goes on, so nothing is posted.
+		if hook.Event == "Stop" {
+			if reason, ok := keepGoing(tinyDir, text, progress(text)); ok {
+				out, _ := json.Marshal(map[string]string{"decision": "block", "reason": reason})
+				fmt.Print(string(out))
+				return
+			}
+		}
 		// A turn with nothing to say still ends the turn.
-		body = map[string]string{keyMessage: lastTurnSummary(os.Stdin), keyReason: "stop"}
+		body = map[string]string{keyMessage: summarize(text), keyReason: "stop"}
 	case "--busy":
 		// A prompt arrived: the agent is mid-turn until the next --stop.
 		// Prints nothing — UserPromptSubmit output would reach the model.
+		// Keep going counts its rounds from the person's last message.
+		_ = os.Remove(filepath.Join(tinyDir, keepGoingState))
 		body = map[string]string{keyReason: "busy"}
 	default:
 		body = map[string]string{keyMessage: os.Args[1]}
@@ -345,18 +361,36 @@ func readUsage() (cpu, mem string) {
 	return cpu, mem
 }
 
-// lastTurnSummary digs the final assistant text out of the transcript the
-// Stop hook points at. Any failure returns "" (no activity update) — the
-// hook must never break the agent over cosmetics.
-func lastTurnSummary(stdin io.Reader) string {
-	const fallback = ""
-	var hook struct {
-		TranscriptPath string `json:"transcript_path"`
+// stopHook is what Claude Code's Stop and StopFailure hooks (and Gemini's
+// AfterAgent) pass on stdin.
+type stopHook struct {
+	Event          string `json:"hook_event_name"`
+	TranscriptPath string `json:"transcript_path"`
+}
+
+func readStopHook(stdin io.Reader) stopHook {
+	var h stopHook
+	_ = json.NewDecoder(io.LimitReader(stdin, 1<<20)).Decode(&h)
+	return h
+}
+
+// summarize makes a reply one short line.
+func summarize(last string) string {
+	last = strings.Join(strings.Fields(last), " ") // collapse newlines
+	if r := []rune(last); len(r) > 160 {
+		last = string(r[:160]) + "…"
 	}
-	if err := json.NewDecoder(io.LimitReader(stdin, 1<<20)).Decode(&hook); err != nil || hook.TranscriptPath == "" {
+	return last
+}
+
+// lastTurnText is the final assistant text of a transcript, "" on any
+// failure.
+func lastTurnText(path string) string {
+	const fallback = ""
+	if path == "" {
 		return fallback
 	}
-	f, err := os.Open(hook.TranscriptPath)
+	f, err := os.Open(path) //nolint:gosec // the hook's own transcript
 	if err != nil {
 		return fallback
 	}
@@ -395,14 +429,93 @@ func lastTurnSummary(stdin io.Reader) string {
 			}
 		}
 	}
-	last = strings.Join(strings.Fields(last), " ") // collapse newlines
-	if last == "" {
-		return fallback
-	}
-	if r := []rune(last); len(r) > 160 {
-		last = string(r[:160]) + "…"
-	}
 	return last
+}
+
+// tinyDir holds the helper's own state on its workspace.
+var tinyDir = "/workspace/.tiny"
+
+const (
+	// keepGoingFlag, present, sends Claude back to work each time it
+	// stops, until it says it is done. The app turns it on and off.
+	keepGoingFlag = "keep-going"
+	// keepGoingState counts the rounds since the person's last message.
+	keepGoingState = "keep-going.json"
+	// keepGoingRounds is the most rounds in a row without a word from
+	// the person; keepGoingStuck the most in a row that changed nothing.
+	keepGoingRounds = 30
+	keepGoingStuck  = 3
+	// doneLine is how Claude says the task is finished.
+	doneLine = "DONE"
+)
+
+// keepGoingReason is what Claude reads when it is sent back to work.
+const keepGoingReason = "Keep working on your task: take the next step yourself instead of stopping. " +
+	"When the whole task is finished and checked, end your reply with a line that says only " + doneLine + ". " +
+	"If you need a decision from the person, ask with ask_human."
+
+// keepGoing decides whether Claude goes back to work after it stopped:
+// only while the flag is in dir, and never once it said it was done,
+// after keepGoingRounds rounds, or after keepGoingStuck rounds in which
+// mark (its project and reply) didn't change. Each of those turns the
+// flag off.
+func keepGoing(dir, text, mark string) (string, bool) {
+	flag := filepath.Join(dir, keepGoingFlag)
+	if _, err := os.Stat(flag); err != nil {
+		return "", false
+	}
+	stateFile := filepath.Join(dir, keepGoingState)
+	stop := func() (string, bool) {
+		_ = os.Remove(flag)
+		_ = os.Remove(stateFile)
+		return "", false
+	}
+	if saidDone(text) {
+		return stop()
+	}
+	var st struct {
+		Rounds int    `json:"rounds"`
+		Same   int    `json:"same"`
+		Mark   string `json:"mark"`
+	}
+	if raw, err := os.ReadFile(stateFile); err == nil { //nolint:gosec // fixed path
+		_ = json.Unmarshal(raw, &st)
+	}
+	st.Rounds++
+	if st.Rounds > 1 && mark == st.Mark {
+		st.Same++
+	} else {
+		st.Same = 0
+	}
+	st.Mark = mark
+	if st.Rounds > keepGoingRounds || st.Same >= keepGoingStuck {
+		return stop()
+	}
+	raw, _ := json.Marshal(st)
+	_ = os.WriteFile(stateFile, raw, 0o644) //nolint:gosec // holds no secret
+	return keepGoingReason, true
+}
+
+// saidDone is a reply whose last line is DONE (bold or with a full stop
+// too).
+func saidDone(text string) bool {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	last := strings.Trim(strings.TrimSpace(lines[len(lines)-1]), "*_.`!")
+	return strings.EqualFold(last, doneLine)
+}
+
+// progress fingerprints where the work stands: the project's commit and
+// uncommitted changes, and the reply. Equal marks mean a round changed
+// nothing.
+func progress(text string) string {
+	h := sha256.New()
+	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"status", "--porcelain"}} {
+		cmd := exec.Command("git", append([]string{"-C", "/workspace/repo"}, args...)...) //nolint:gosec // fixed args
+		out, _ := cmd.Output()
+		h.Write(out)
+	}
+	h.Write([]byte(text))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // geminiReply is the text of one line of gemini's chat log when it is a
