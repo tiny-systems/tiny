@@ -18,7 +18,10 @@ type claudeLine struct {
 	Timestamp   string `json:"timestamp"`
 	IsSidechain bool   `json:"isSidechain"`
 	IsMeta      bool   `json:"isMeta"`
-	Message     struct {
+	// Effort is the effort level the turn ran at (low … max), on each
+	// assistant line of newer Claude Code versions.
+	Effort  string `json:"effort"`
+	Message struct {
 		ID      string          `json:"id"`
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
@@ -64,6 +67,9 @@ func (l *Log) feedClaude(line []byte) {
 			id = c.UUID
 		}
 		l.claudeUsage(id, c.Message.Model, u.Input, u.CacheNew, u.CacheRead, u.Output)
+	}
+	if c.Type == assistant && c.Effort != "" {
+		l.Usage.Effort = c.Effort
 	}
 	// A user message is a plain string or a list of blocks.
 	var s string

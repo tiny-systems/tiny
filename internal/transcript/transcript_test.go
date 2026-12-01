@@ -87,10 +87,10 @@ func TestCaps(t *testing.T) {
 func TestUsage(t *testing.T) {
 	l := feed(
 		`{"type":"assistant","uuid":"a1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":3,"cache_creation_input_tokens":1000,"cache_read_input_tokens":40000,"output_tokens":120},"content":[{"type":"text","text":"Hi"}]}}`,
-		`{"type":"assistant","uuid":"a2","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":3,"cache_creation_input_tokens":1000,"cache_read_input_tokens":40000,"output_tokens":120},"content":[{"type":"tool_use","id":"t","name":"Read","input":{}}]}}`,
+		`{"type":"assistant","uuid":"a2","effort":"xhigh","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":3,"cache_creation_input_tokens":1000,"cache_read_input_tokens":40000,"output_tokens":120},"content":[{"type":"tool_use","id":"t","name":"Read","input":{}}]}}`,
 		`{"type":"assistant","uuid":"a3","message":{"id":"m2","model":"<synthetic>","usage":{"input_tokens":5,"cache_creation_input_tokens":200,"cache_read_input_tokens":41000,"output_tokens":30},"content":[{"type":"text","text":"Done"}]}}`,
 	)
-	if u := l.Usage; u.Model != "claude-opus-5-5" || u.Context != 41205 || u.Output != 150 || u.Window != 0 {
+	if u := l.Usage; u.Model != "claude-opus-5-5" || u.Context != 41205 || u.Output != 150 || u.Window != 0 || u.Effort != "xhigh" {
 		t.Errorf("claude usage: %+v", u)
 	}
 	c := feed(

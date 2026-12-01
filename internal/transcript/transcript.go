@@ -87,6 +87,9 @@ type Todo struct {
 type Usage struct {
 	// Model is the model's ID as the log names it.
 	Model string `json:"model,omitempty"`
+	// Effort is the effort level of the latest turn, when the log says
+	// (Claude Code does: low, medium, high, xhigh, max).
+	Effort string `json:"effort,omitempty"`
 	// Context is the tokens the latest request carried: roughly what the
 	// conversation fills now.
 	Context int `json:"context"`
