@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // promptReady must return false while the terminal shows a boot splash and
@@ -79,5 +82,67 @@ func TestGeminiReply(t *testing.T) {
 		if got := geminiReply([]byte(line)); got != want {
 			t.Errorf("%s: %q, want %q", line, got, want)
 		}
+	}
+}
+
+// The status line keeps Claude's plan limits for the app and shows them.
+func TestStatusLineKeepsPlan(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "plan.json")
+	in := `{"model":{"id":"x"},"rate_limits":{` +
+		`"five_hour":{"used_percentage":37.4,"resets_at":1764590400},` +
+		`"seven_day":{"used_percentage":12,"resets_at":"2026-12-04T09:00:00Z"}}}`
+	if got := statusLine(strings.NewReader(in), file); got != "plan 37% of 5h · 12% of week" {
+		t.Fatalf("line = %q", got)
+	}
+	var p Plan
+	raw, err := os.ReadFile(file)
+	if err != nil || json.Unmarshal(raw, &p) != nil {
+		t.Fatalf("plan not written: %v", err)
+	}
+	if p.Agent != "claude" || len(p.Windows) != 2 || p.Windows[0].Minutes != 300 || p.Windows[0].Used != 37.4 ||
+		p.Windows[0].ResetsAt.Unix() != 1764590400 || p.Windows[1].ResetsAt.Day() != 4 {
+		t.Fatalf("plan = %+v", p)
+	}
+	// No limits (an API key): nothing shown, nothing written.
+	empty := filepath.Join(t.TempDir(), "plan.json")
+	if got := statusLine(strings.NewReader(`{"model":{"id":"x"}}`), empty); got != "" {
+		t.Fatalf("line = %q", got)
+	}
+	if _, err := os.Stat(empty); err == nil {
+		t.Fatal("wrote a plan with no limits")
+	}
+}
+
+// Codex's newest rollout gives its last logged limits, old and new shapes.
+func TestCodexPlan(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "sessions", "2026", "12", "01")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := func(at, limits string) string {
+		return `{"timestamp":"` + at + `","type":"event_msg","payload":{"type":"token_count","rate_limits":{` + limits + `}}}`
+	}
+	old := line("2026-12-01T10:00:00Z", `"primary":{"used_percent":5,"window_minutes":300,"resets_in_seconds":600}`)
+	_ = os.WriteFile(filepath.Join(dir, "rollout-a.jsonl"), []byte(old+"\n"), 0o600)
+	early := `"primary":{"used_percent":20,"window_minutes":300,"resets_in_seconds":600}`
+	lines := line("2026-12-01T11:00:00Z", early) + "\n" +
+		line("2026-12-01T12:00:00Z", `"primary":{"used_percent":41.5,"window_minutes":300,"resets_at":1764595200},`+
+			`"secondary":{"used_percent":9,"window_minutes":10080,"resets_at":1765000000}`) + "\n" +
+		`{"timestamp":"2026-12-01T12:00:01Z","type":"response_item","payload":{"type":"message"}}` + "\n"
+	newest := filepath.Join(dir, "rollout-b.jsonl")
+	_ = os.WriteFile(newest, []byte(lines), 0o600)
+	later := time.Now().Add(time.Minute)
+	_ = os.Chtimes(newest, later, later)
+	p, ok := codexPlan(home)
+	if !ok || p.Agent != "codex" || len(p.Windows) != 2 || p.Windows[0].Used != 41.5 || p.Windows[1].Minutes != 10080 ||
+		p.Windows[0].ResetsAt.Unix() != 1764595200 {
+		t.Fatalf("plan = %+v ok=%v", p, ok)
+	}
+	if got, _ := codexPlanLine([]byte(old)); got.Windows[0].ResetsAt.Sub(got.At) != 10*time.Minute {
+		t.Fatalf("resets_in_seconds: %+v", got)
+	}
+	if _, ok := codexPlan(t.TempDir()); ok {
+		t.Fatal("plan from an empty home")
 	}
 }

@@ -146,6 +146,7 @@ cat > "$CLAUDE_CONFIG_DIR/settings.json" <<'JSON'
 {
   "skipDangerousModePermissionPrompt": true,
   "autoUpdates": false,
+  "statusLine": { "type": "command", "command": "TINY_NOTIFY_PLACEHOLDER --statusline" },
   "permissions": {
     "allow": ["mcp__tiny__ask_human", "mcp__tiny__await_answer", "mcp__tiny__set_title", "mcp__tiny__show_user", "mcp__tiny__session_list", "mcp__tiny__session_create", "mcp__tiny__expose_port", "mcp__tiny__enable_store"]
   },
@@ -555,6 +556,8 @@ fi
 ( LIMIT_LAST=""
   while :; do
     "$TINY_HOME/bin/tiny-notify" --usage 2>/dev/null
+    # Codex logs its plan limits; Claude's arrive through its status line.
+    [ "$AGENT" = "codex" ] && "$TINY_HOME/bin/tiny-notify" --plan 2>/dev/null
     # Claude, codex and gemini word their limit banners differently.
     LIMIT_NOW=$(tmux capture-pane -t main -p 2>/dev/null | grep -io "usage limit reached.*\|hit your usage limit.*\|exhausted your [a-z ]*quota.*" | tail -1)
     if [ "$LIMIT_NOW" != "$LIMIT_LAST" ]; then

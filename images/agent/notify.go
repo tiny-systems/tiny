@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,17 @@ func main() {
 		body = map[string]string{keyReason: "usage", "cpu": cpu, "memory": mem}
 	case "--inbox":
 		deliverInbox()
+		return
+	case "--statusline":
+		// Claude Code's status line: its JSON on stdin carries the plan's
+		// 5-hour and weekly limits. Kept for the app, echoed in the pane.
+		fmt.Print(statusLine(os.Stdin, planFile))
+		return
+	case "--plan":
+		// Codex logs its plan limits in the rollout; copy the newest.
+		if p, ok := codexPlan(os.Getenv("CODEX_HOME")); ok {
+			writePlan(planFile, p)
+		}
 		return
 	case "--limit":
 		msg := ""
@@ -88,6 +100,181 @@ func main() {
 		os.Exit(1) // best-effort: a hook must never wedge the agent
 	}
 	_ = resp.Body.Close()
+}
+
+// planFile is where a helper keeps how much of its plan's limits are used,
+// for the app to read.
+const planFile = "/workspace/.tiny/plan.json"
+
+// Plan is how much of the signed-in plan's usage limits are spent, as the
+// agent last heard from its provider. pkg/fleet reads the same shape.
+type Plan struct {
+	Agent   string       `json:"agent"`
+	At      time.Time    `json:"at"`
+	Windows []PlanWindow `json:"windows"`
+}
+
+// PlanWindow is one limit: a 5-hour or weekly window.
+type PlanWindow struct {
+	Minutes  int       `json:"minutes"`
+	Used     float64   `json:"used"`
+	ResetsAt time.Time `json:"resetsAt,omitzero"`
+}
+
+// resetTime reads a reset moment given as Unix seconds or an ISO string.
+func resetTime(raw json.RawMessage) time.Time {
+	var n float64
+	if json.Unmarshal(raw, &n) == nil && n > 0 {
+		return time.Unix(int64(n), 0).UTC()
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// statusLine reads Claude Code's status-line JSON, keeps its plan limits
+// in file, and returns the line to show: "plan 37% of 5h · 12% of week".
+func statusLine(in io.Reader, file string) string {
+	var st struct {
+		RateLimits map[string]struct {
+			Used     float64         `json:"used_percentage"`
+			ResetsAt json.RawMessage `json:"resets_at"`
+		} `json:"rate_limits"`
+	}
+	if json.NewDecoder(io.LimitReader(in, 1<<20)).Decode(&st) != nil || len(st.RateLimits) == 0 {
+		return ""
+	}
+	p := Plan{Agent: "claude", At: time.Now().UTC()}
+	var parts []string
+	for _, w := range []struct {
+		key, label string
+		minutes    int
+	}{{"five_hour", "5h", 300}, {"seven_day", "week", 7 * 24 * 60}} {
+		r, ok := st.RateLimits[w.key]
+		if !ok {
+			continue
+		}
+		p.Windows = append(p.Windows, PlanWindow{Minutes: w.minutes, Used: r.Used, ResetsAt: resetTime(r.ResetsAt)})
+		parts = append(parts, fmt.Sprintf("%.0f%% of %s", r.Used, w.label))
+	}
+	if len(p.Windows) == 0 {
+		return ""
+	}
+	writePlan(file, p)
+	return "plan " + strings.Join(parts, " · ")
+}
+
+// writePlan replaces file with p; the status line runs often, so an
+// unchanged reading isn't written again.
+func writePlan(file string, p Plan) {
+	if old, err := os.ReadFile(file); err == nil { //nolint:gosec // fixed path
+		var was Plan
+		if json.Unmarshal(old, &was) == nil && was.Agent == p.Agent && sameWindows(was.Windows, p.Windows) &&
+			p.At.Sub(was.At) < time.Minute {
+			return
+		}
+	}
+	raw, _ := json.Marshal(p)
+	tmp := file + ".tmp"
+	if os.WriteFile(tmp, raw, 0o644) == nil { //nolint:gosec // read by the app, holds no secret
+		_ = os.Rename(tmp, file)
+	}
+}
+
+func sameWindows(a, b []PlanWindow) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Minutes != b[i].Minutes || a[i].Used != b[i].Used || !a[i].ResetsAt.Equal(b[i].ResetsAt) {
+			return false
+		}
+	}
+	return true
+}
+
+// codexPlan finds the newest rollout under home and the last plan limits
+// it logged: token_count events carry rate_limits.primary/secondary.
+func codexPlan(home string) (Plan, bool) {
+	if home == "" {
+		return Plan{}, false
+	}
+	var newest string
+	var newestAt time.Time
+	_ = filepath.WalkDir(filepath.Join(home, "sessions"), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+			return nil //nolint:nilerr // an unreadable folder is skipped
+		}
+		if info, err := d.Info(); err == nil && info.ModTime().After(newestAt) {
+			newest, newestAt = path, info.ModTime()
+		}
+		return nil
+	})
+	if newest == "" {
+		return Plan{}, false
+	}
+	f, err := os.Open(newest) //nolint:gosec // our own rollout
+	if err != nil {
+		return Plan{}, false
+	}
+	defer func() { _ = f.Close() }()
+	const tail = 512 << 10
+	if info, err := f.Stat(); err == nil && info.Size() > tail {
+		_, _ = f.Seek(info.Size()-tail, io.SeekStart)
+	}
+	raw, _ := io.ReadAll(f)
+	lines := bytes.Split(raw, []byte("\n"))
+	for _, l := range slices.Backward(lines) {
+		if !bytes.Contains(l, []byte(`"rate_limits"`)) {
+			continue
+		}
+		if p, ok := codexPlanLine(l); ok {
+			return p, true
+		}
+	}
+	return Plan{}, false
+}
+
+type codexWindow struct {
+	Used     float64         `json:"used_percent"`
+	Minutes  int             `json:"window_minutes"`
+	ResetsAt json.RawMessage `json:"resets_at"`
+	ResetsIn float64         `json:"resets_in_seconds"`
+}
+
+func codexPlanLine(line []byte) (Plan, bool) {
+	var l struct {
+		Timestamp string `json:"timestamp"`
+		Payload   struct {
+			RateLimits *struct {
+				Primary   *codexWindow `json:"primary"`
+				Secondary *codexWindow `json:"secondary"`
+			} `json:"rate_limits"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &l) != nil || l.Payload.RateLimits == nil {
+		return Plan{}, false
+	}
+	at, err := time.Parse(time.RFC3339, l.Timestamp)
+	if err != nil {
+		at = time.Now()
+	}
+	p := Plan{Agent: "codex", At: at.UTC()}
+	for _, w := range []*codexWindow{l.Payload.RateLimits.Primary, l.Payload.RateLimits.Secondary} {
+		if w == nil {
+			continue
+		}
+		reset := resetTime(w.ResetsAt)
+		if reset.IsZero() && w.ResetsIn > 0 {
+			reset = at.Add(time.Duration(w.ResetsIn) * time.Second).UTC()
+		}
+		p.Windows = append(p.Windows, PlanWindow{Minutes: w.Minutes, Used: w.Used, ResetsAt: reset})
+	}
+	return p, len(p.Windows) > 0
 }
 
 // fmtMi renders a byte count as whole mebibytes.
