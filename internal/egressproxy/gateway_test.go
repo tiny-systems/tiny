@@ -229,3 +229,25 @@ func TestRestUntilBounds(t *testing.T) {
 		t.Fatalf("cap = %v", got.Sub(now))
 	}
 }
+
+// With the shared retry budget used up, a request still goes, once,
+// without the fallback.
+func TestGatewaySendsOnceWhenTheRetryBudgetIsUsed(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	up, seen := limitedUpstream(t, map[string]bool{"tok-main": true}, now.Add(time.Hour))
+	g := gatewayFor(t, up.URL, map[string]string{OAuthTokenFile: "tok-main", "account.work.oauth": "tok-work"})
+	g.now = func() time.Time { return now }
+	if !g.reserve(retryBudget) {
+		t.Fatal("budget should start empty")
+	}
+	if rec := send(g, "/v1/messages", http.Header{}); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if got := strings.Join(*seen, ","); got != "tok-main" {
+		t.Fatalf("tokens tried = %s", got)
+	}
+	g.release(retryBudget)
+	if g.held != 0 {
+		t.Fatalf("held = %d", g.held)
+	}
+}

@@ -35,8 +35,15 @@ const (
 )
 
 // maxRetryBody is the largest request the gateway keeps in memory so it
-// can send it again with another account. Bigger requests go once.
-const maxRetryBody = 64 << 20
+// can send it again with another account: the Messages API's own request
+// limit. Bigger requests go once. retryBudget caps what all requests in
+// flight may hold together, so a session flooding the gateway can't run
+// the proxy (which every session's traffic goes through) out of memory;
+// past it, requests go once, without the fallback.
+const (
+	maxRetryBody = 32 << 20
+	retryBudget  = 128 << 20
+)
 
 // Gateway is the model gateway: an HTTP endpoint inside the namespace that
 // forwards Claude API calls upstream and attaches the real credential on
@@ -59,6 +66,24 @@ type Gateway struct {
 
 	mu      sync.Mutex
 	resting map[string]time.Time // account label -> limited until
+	held    int64                // request bytes kept for a retry, all requests
+}
+
+// reserve takes n bytes of the shared retry budget, if they're free.
+func (g *Gateway) reserve(n int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.held+n > retryBudget {
+		return false
+	}
+	g.held += n
+	return true
+}
+
+func (g *Gateway) release(n int64) {
+	g.mu.Lock()
+	g.held -= n
+	g.mu.Unlock()
 }
 
 // account is one credential the gateway can attach.
@@ -212,21 +237,32 @@ func (g *Gateway) roundTrip(r *http.Request) (*http.Response, error) {
 		return g.base.RoundTrip(r)
 	}
 	var body []byte
-	retryable := len(accts) > 1
+	retryable := len(accts) > 1 && r.ContentLength <= maxRetryBody
 	if retryable && r.Body != nil && r.Body != http.NoBody {
-		if r.ContentLength > maxRetryBody {
+		// Hold the most the body can be: its length when known.
+		hold := int64(maxRetryBody)
+		if r.ContentLength > 0 {
+			hold = r.ContentLength
+		}
+		if !g.reserve(hold) {
 			retryable = false
 		} else {
+			defer g.release(hold)
 			b, err := io.ReadAll(io.LimitReader(r.Body, maxRetryBody+1))
-			_ = r.Body.Close()
 			if err != nil {
+				_ = r.Body.Close()
 				return nil, err
 			}
 			if len(b) > maxRetryBody {
-				// Too big to hold: send it once, with what was read.
-				r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(b), r.Body))
+				// Too big to hold: send it once, with what was read
+				// followed by the rest.
+				r.Body = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(b), r.Body), r.Body}
 				retryable = false
 			} else {
+				_ = r.Body.Close()
 				body = b
 			}
 		}
