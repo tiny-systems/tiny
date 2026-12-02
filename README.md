@@ -261,7 +261,8 @@ replacement mounts the same workspace and resumes the transcript.
   an agent, with no model, no credentials, no token and no sidecar, under
   the same confinement as any session; `tiny run` is that from the CLI.
 - The sidecar is powerless by design: it can create Questions and update
-  its own session's status, nothing else. When the agent reaches a
+  its own session's status, and scale its own pod to zero for idle sleep
+  (an admission policy refuses any other number or session), nothing else. When the agent reaches a
   decision it must not make alone, the tool call **blocks** — minutes or
   hours — until a person answers. And **answering is acting**: pressing y
   performs the approved action with *your* credentials, so the cluster's
@@ -287,8 +288,8 @@ kubectl tiny-agents setup
 The plugin is named `tiny-agents`, so it runs as `kubectl tiny-agents`.
 Upgrade a krew install with `kubectl krew upgrade tiny-agents`.
 
-`tiny setup` pins your cluster, installs the runtime (2 CRDs and one
-ServiceAccount — no pods), stores your agent credential (`claude setup-token` or an API
+`tiny setup` pins your cluster, installs the runtime (2 CRDs, one
+ServiceAccount and the admission policy that confines it — no pods), stores your agent credential (`claude setup-token` or an API
 key), and mints an ed25519 **deploy key** for private repos — the private
 half lives in your cluster, the public half is printed for GitHub. It never
 reads your `~/.ssh`.
@@ -318,6 +319,7 @@ transcript resumes.
 | `tiny attach <session>` | join the session's terminal directly (detach: `ctrl-q d`) |
 | `tiny diff [session]` | what a session changed; with no name, the whole fleet plus file collisions |
 | `tiny pause <session>` / `tiny resume <session>` | scale a session to zero and back; workspace and transcript kept (`--all` for every one) |
+| `tiny idle-sleep <session> 2h` | a session that waits this long for a message sleeps (pod scaled to zero, 30m by default, `off` never); the next message wakes it |
 | `tiny rm <session>` | delete a session with its workspace; asks first, warns about unexported bundles (`--all`, `-y` for scripts) |
 | `tiny pull <session> [dir]` | bring a session's workspace back to this machine |
 | `tiny shell <session>` | shell on a session's workspace — finished sessions too |

@@ -1,6 +1,6 @@
 /*
 Package runtimeinstall makes `tiny new` self-sufficient: the session runtime
-(two CRDs and the sidecar's ServiceAccount — no pods) travels inside the
+(two CRDs, the sidecar's ServiceAccount and its admission policy — no pods) travels inside the
 binary and is applied on first contact, so the first command a person
 learns is the one that does their work.
 

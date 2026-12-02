@@ -3,7 +3,10 @@
 #
 #   tiny-session  — what session pods run as: may create Questions, read
 #                   sessions, and write its own session's status. The
-#                   voice; never the hands.
+#                   voice; never the hands. One exception, for idle
+#                   sleep: it may scale its own Deployment to zero, and
+#                   an admission policy refuses any other number or
+#                   Deployment.
 #
 # Sessions are Deployments Kubernetes itself keeps alive; whoever creates
 # a session (your CLI, a runner job) materialises its workload with their

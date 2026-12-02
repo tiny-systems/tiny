@@ -140,7 +140,7 @@ func newInitCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "init",
 		Short: "Install or upgrade the session runtime on the target cluster",
-		Long: "Installs the two CRDs and the sidecar's ServiceAccount — no pods, since there\n" +
+		Long: "Installs the two CRDs, the sidecar's ServiceAccount and its admission policy — no pods, since there\n" +
 			"is no operator and no manager. tiny new does this on first contact anyway; init\n" +
 			"is for those who want setup as its own explicit, reviewable step.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
