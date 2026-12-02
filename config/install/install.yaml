@@ -76,7 +76,8 @@ spec:
         request.userInfo.username.startsWith('system:serviceaccount:') &&
         request.userInfo.username.endsWith(':tiny-session')
   validations:
-    - expression: "object.spec.replicas == 0"
+    # Zero is omitted from a Scale object, so absent means zero.
+    - expression: "!has(object.spec.replicas) || object.spec.replicas == 0"
       message: "a tiny session may only put itself to sleep (scale to zero)"
     - expression: >-
         'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
