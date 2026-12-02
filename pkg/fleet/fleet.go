@@ -57,6 +57,8 @@ type (
 	FileEntry = sessions.FileEntry
 	// FolderSize is how much a workspace folder holds (Client.FolderSizes).
 	FolderSize = sessions.FolderSize
+	// Account is one of the model gateway's Claude accounts (no value).
+	Account = sessions.Account
 	// Federation is the Claude Console rule a namespace signs agents in
 	// with (SetFederation, FederationState). None of its IDs is a secret.
 	Federation = settings.Federation
@@ -106,6 +108,9 @@ var ErrDelivered = sessions.ErrDelivered
 // ErrQueueUnsupported is a cluster too old to hold a message for later
 // (Client.QueueText); the message went at once.
 var ErrQueueUnsupported = sessions.ErrQueueUnsupported
+
+// ErrAccountsNeedGateway: extra accounts need the key kept out of helpers.
+var ErrAccountsNeedGateway = sessions.ErrAccountsNeedGateway
 
 // ErrScheduleUnsupported is a cluster too old for schedules
 // (Client.AddSchedule).

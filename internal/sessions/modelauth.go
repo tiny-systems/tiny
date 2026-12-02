@@ -55,7 +55,9 @@ func (s *Store) GatewayOn(ctx context.Context) (string, error) {
 			return "", ErrNoClaudeCredential
 		}
 	}
-	if err := s.writeSecret(ctx, workload.ModelCredentialSecret, map[string]string{name: value}, true); err != nil {
+	keep := extraAccounts(stored)
+	keep[name] = value
+	if err := s.writeSecret(ctx, workload.ModelCredentialSecret, keep, true); err != nil {
 		return "", err
 	}
 	if err := s.removeSecretKeys(ctx, workload.AgentEnvSecret, credOAuth, credAPIKey); err != nil {
@@ -105,7 +107,18 @@ func (s *Store) StoreGatewayCredential(ctx context.Context, name, value string) 
 	if name != credOAuth && name != credAPIKey {
 		return fmt.Errorf("unknown credential %s", name)
 	}
-	if err := s.writeSecret(ctx, workload.ModelCredentialSecret, map[string]string{name: value}, true); err != nil {
+	// Replacing the main credential keeps the extra accounts, unless it
+	// changes kind: they must match it (see AddAccount).
+	data, err := s.secretData(ctx, workload.ModelCredentialSecret)
+	if err != nil {
+		return err
+	}
+	keep := map[string]string{}
+	if pickName, _ := pickClaudeCredential(data); pickName == "" || pickName == name {
+		keep = extraAccounts(data)
+	}
+	keep[name] = value
+	if err := s.writeSecret(ctx, workload.ModelCredentialSecret, keep, true); err != nil {
 		return err
 	}
 	kind := settings.GatewayOAuth

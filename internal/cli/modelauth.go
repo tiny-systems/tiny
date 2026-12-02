@@ -13,10 +13,13 @@ federated.
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -31,9 +34,12 @@ import (
 // was built with the old environment.
 // Subcommand words for the two switches.
 const (
-	wordOn  = "on"
-	wordOff = "off"
-	wordSet = "set"
+	wordOn     = "on"
+	wordOff    = "off"
+	wordSet    = "set"
+	wordList   = "list"
+	wordAdd    = "add"
+	wordRemove = "remove"
 )
 
 const restartHint = "  sessions already running keep their old environment until their pod is replaced:\n" +
@@ -97,7 +103,94 @@ func newGatewayCmd() *cobra.Command {
 			return fmt.Errorf("say on or off")
 		},
 	}
+	cmd.AddCommand(newGatewayAccountCmd())
 	return cmd
+}
+
+// newGatewayAccountCmd manages the gateway's extra Claude accounts: when
+// one reaches its usage limit, the gateway sends the request again with the
+// next, and the limited one rests until its reset time.
+func newGatewayAccountCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "account [list|add NAME|remove NAME]",
+		Short: "More Claude accounts the gateway switches to when one hits its limit",
+		Long: "The gateway can hold several Claude accounts. It uses the main one (the\n" +
+			"credential tiny setup stored) until Anthropic answers that its usage limit is\n" +
+			"reached, then sends the same request with the next account, in name order. A\n" +
+			"limited account rests until the reset time Anthropic gives, then comes first\n" +
+			"again. Agents never see the switch and need no restart.\n\n" +
+			"Every account must be the same kind as the main one: all subscription tokens\n" +
+			"(claude setup-token) or all API keys. add reads the token from standard input.",
+		Args:      cobra.RangeArgs(0, 2),
+		ValidArgs: []string{wordList, wordAdd, wordRemove},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			store, ctx, cancel, err := modelAuthStore(cmd)
+			if err != nil {
+				return err
+			}
+			defer cancel()
+			if len(args) == 0 || args[0] == wordList {
+				accts, err := store.Accounts(ctx)
+				if err != nil {
+					return err
+				}
+				if len(accts) == 0 {
+					fmt.Println("  no accounts: the gateway is off or holds no credential (tiny gateway on)")
+					return nil
+				}
+				for _, a := range accts {
+					fmt.Printf("  %-20s %s\n", a.Label, gatewayKind(a.Kind))
+				}
+				return nil
+			}
+			if len(args) != 2 {
+				return fmt.Errorf("name the account: tiny gateway account %s NAME", args[0])
+			}
+			switch args[0] {
+			case wordAdd:
+				kind, err := store.GatewayState(ctx)
+				if err != nil {
+					return err
+				}
+				if kind == "" {
+					return sessions.ErrAccountsNeedGateway
+				}
+				if stdinIsTTY() {
+					fmt.Printf("  paste the %s for %s: ", gatewayKind(kind), args[1])
+				}
+				value, err := readAccountSecret()
+				if err != nil {
+					return err
+				}
+				if err := store.AddAccount(ctx, args[1], kind, value); err != nil {
+					return err
+				}
+				fmt.Printf("  ✓ account %s added: the gateway switches to it when the accounts before it are at their limit\n", args[1])
+				return nil
+			case wordRemove:
+				if err := store.RemoveAccount(ctx, args[1]); err != nil {
+					return err
+				}
+				fmt.Printf("  ✓ account %s removed\n", args[1])
+				return nil
+			}
+			return fmt.Errorf("say list, add or remove")
+		},
+	}
+	return cmd
+}
+
+// readAccountSecret reads a token: hidden from a terminal, else one line of
+// standard input (so it can be piped from a password manager).
+func readAccountSecret() (string, error) {
+	if stdinIsTTY() {
+		return readSecret()
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", fmt.Errorf("read the token from standard input: %w", err)
+	}
+	return strings.TrimSpace(line), nil
 }
 
 func gatewayKind(kind string) string {

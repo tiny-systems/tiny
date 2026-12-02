@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // upstreamRecorder stands in for api.anthropic.com and remembers what
@@ -122,5 +124,108 @@ func TestGatewayRereadsTheCredential(t *testing.T) {
 	send(g, "/v1/messages", http.Header{})
 	if got.Header.Get("Authorization") != "Bearer sk-ant-oat01-new" {
 		t.Fatalf("after rotation upstream got %q", got.Header.Get("Authorization"))
+	}
+}
+
+// limitedUpstream answers 429 to the tokens in limited (with a reset time)
+// and 200 to the rest, and records which token each request carried.
+func limitedUpstream(t *testing.T, limited map[string]bool, reset time.Time) (*httptest.Server, *[]string) {
+	t.Helper()
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if string(body) != `{"model":"x"}` {
+			t.Errorf("upstream body = %q", body)
+		}
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		seen = append(seen, tok)
+		if limited[tok] {
+			w.Header().Set("Anthropic-Ratelimit-Unified-Reset", strconv.FormatInt(reset.Unix(), 10))
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, "data: ok\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &seen
+}
+
+// A limited main account hands the request to the next one; the agent sees
+// a normal answer, and later requests skip the resting account until its
+// reset time.
+func TestGatewayFallsBackToTheNextAccountOnALimit(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	reset := now.Add(2 * time.Hour)
+	limited := map[string]bool{"tok-main": true}
+	up, seen := limitedUpstream(t, limited, reset)
+	g := gatewayFor(t, up.URL, map[string]string{
+		OAuthTokenFile:                    "tok-main",
+		"account.work.oauth":              "tok-work",
+		"account.b-spare.oauth":           "tok-spare",
+		"account.notes.txt":               "ignored",
+		AccountPrefix + "main" + ".oauth": "never-used",
+	})
+	g.now = func() time.Time { return now }
+	h := http.Header{}
+	h.Set("Authorization", "Bearer placeholder")
+	if rec := send(g, "/v1/messages", h); rec.Code != 200 {
+		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+	}
+	// Labels go in order: b-spare before work.
+	if got := strings.Join(*seen, ","); got != "tok-main,tok-spare" {
+		t.Fatalf("tokens tried = %s", got)
+	}
+	*seen = nil
+	if rec := send(g, "/v1/messages", h); rec.Code != 200 {
+		t.Fatalf("second request: status %d", rec.Code)
+	}
+	if got := strings.Join(*seen, ","); got != "tok-spare" {
+		t.Fatalf("resting account was tried again: %s", got)
+	}
+	// After the reset the main account is first again.
+	*seen = nil
+	delete(limited, "tok-main")
+	g.now = func() time.Time { return reset.Add(time.Second) }
+	send(g, "/v1/messages", h)
+	if got := strings.Join(*seen, ","); got != "tok-main" {
+		t.Fatalf("after the reset: %s", got)
+	}
+}
+
+// When every account is limited, the agent gets Anthropic's own 429, from
+// the account whose limit ends first.
+func TestGatewayPassesTheLimitOnWhenEveryAccountRests(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	up, seen := limitedUpstream(t, map[string]bool{"tok-main": true, "tok-work": true}, now.Add(time.Hour))
+	g := gatewayFor(t, up.URL, map[string]string{OAuthTokenFile: "tok-main", "account.work.oauth": "tok-work"})
+	g.now = func() time.Time { return now }
+	h := http.Header{}
+	if rec := send(g, "/v1/messages", h); rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "rate_limit_error") {
+		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+	}
+	if got := strings.Join(*seen, ","); got != "tok-main,tok-work" {
+		t.Fatalf("tokens tried = %s", got)
+	}
+	*seen = nil
+	send(g, "/v1/messages", h)
+	if len(*seen) != 1 {
+		t.Fatalf("with all resting, one try expected: %v", *seen)
+	}
+}
+
+func TestRestUntilBounds(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	resp := &http.Response{Header: http.Header{}}
+	if got := restUntil(resp, now); !got.Equal(now.Add(time.Minute)) {
+		t.Fatalf("default = %v", got.Sub(now))
+	}
+	resp.Header.Set("Retry-After", "5")
+	if got := restUntil(resp, now); !got.Equal(now.Add(30 * time.Second)) {
+		t.Fatalf("floor = %v", got.Sub(now))
+	}
+	resp.Header.Set("Anthropic-Ratelimit-Unified-Reset", strconv.FormatInt(now.Add(30*24*time.Hour).Unix(), 10))
+	if got := restUntil(resp, now); !got.Equal(now.Add(7 * 24 * time.Hour)) {
+		t.Fatalf("cap = %v", got.Sub(now))
 	}
 }
