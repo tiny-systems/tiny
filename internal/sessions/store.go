@@ -446,6 +446,10 @@ type CreateOpts struct {
 	// IdleSleep is minutes of waiting before the session sleeps; nil is
 	// the default, 0 never.
 	IdleSleep *int32
+	// AllowHosts adds the hosts the agent needs to the namespace's
+	// allow-list when it lacks them; otherwise Create refuses with a
+	// *MissingHostsError naming them.
+	AllowHosts bool
 }
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
@@ -479,6 +483,11 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	}
 	if o.EnvSecret != "" {
 		se.Annotations = map[string]string{"tinysystems.io/env-secret": o.EnvSecret}
+	}
+	if se.Spec.Agent != commandAgent {
+		if err := s.allowAgentHosts(ctx, se.Spec.Agent, o.AllowHosts); err != nil {
+			return nil, err
+		}
 	}
 	if err := workload.ApplyDefaultRuntimeClass(ctx, s.Kube.Client, se); err != nil {
 		return nil, err

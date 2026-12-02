@@ -141,11 +141,15 @@ func newNewCmd() *cobra.Command {
 				return err
 			}
 			store := newStore(k)
+			allowHosts, err := offerAgentHosts(ctx, store, agent)
+			if err != nil {
+				return err
+			}
 			se, err := store.Create(ctx, sessions.CreateOpts{
 				Name: name, Task: task, Repo: repo,
 				Image: image, Agent: agent, Model: model,
 				CPU: cpu, Memory: memory, User: user, Unconfined: unconfined, RuntimeClass: runtimeClass,
-				IdleSleep: sleepAfter,
+				IdleSleep: sleepAfter, AllowHosts: allowHosts,
 				// A shipped folder arrives after the pod starts, so the
 				// entrypoint must wait for it instead of starting the agent
 				// on an empty workspace.
@@ -248,4 +252,30 @@ func newShellCmd() *cobra.Command {
 			return runErr
 		},
 	}
+}
+
+// offerAgentHosts asks before a session whose agent the allow-list would
+// cut off: allow the hosts it needs, or stop here instead of starting a
+// session that stalls at its own sign-in. --yes allows them.
+func offerAgentHosts(ctx context.Context, store *sessions.Store, agent string) (bool, error) {
+	missing := store.MissingAgentHosts(ctx, agent)
+	if len(missing) == 0 {
+		return false, nil
+	}
+	if agent == "" {
+		agent = "claude"
+	}
+	fmt.Printf("  ! this namespace's allow-list refuses what a %s session needs:\n", agent)
+	for _, h := range missing {
+		fmt.Printf("      %s\n", h)
+	}
+	if flagYes {
+		return true, nil
+	}
+	fmt.Print("  Allow them for every session in this namespace? [y/N] ")
+	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if !confirmed(answer) {
+		return false, fmt.Errorf("not started: allow %s first (tiny egress allow <host>)", strings.Join(missing, ", "))
+	}
+	return true, nil
 }

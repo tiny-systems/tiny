@@ -57,10 +57,18 @@ var signInKeys = map[string]string{
 
 // MissingHostsError means the allow-list would refuse the login. Hosts
 // are what to allow.
-type MissingHostsError struct{ Hosts []string }
+type MissingHostsError struct {
+	Hosts []string
+	// For is what needs them: "the sign-in" when empty.
+	For string
+}
 
 func (e *MissingHostsError) Error() string {
-	return "the allow-list refuses " + strings.Join(e.Hosts, ", ") + ", which the sign-in needs"
+	what := e.For
+	if what == "" {
+		what = "the sign-in"
+	}
+	return "the allow-list refuses " + strings.Join(e.Hosts, ", ") + ", which " + what + " needs"
 }
 
 // SignInStep is a stage SignIn reports while it works.
@@ -317,14 +325,7 @@ func (s *Store) signInHostsAllowed(ctx context.Context, agent string) error {
 	if err != nil || eg.Mode != EgressAllowList {
 		return nil //nolint:nilerr // no readable allow-list means nothing to refuse up front
 	}
-	rules := egressproxy.NewRules(eg.Hosts)
-	var missing []string
-	for _, h := range SignInHosts[agent] {
-		if !rules.Allows(h) {
-			missing = append(missing, h)
-		}
-	}
-	if len(missing) > 0 {
+	if missing := missingHosts(egressproxy.NewRules(eg.Hosts), SignInHosts[agent]); len(missing) > 0 {
 		return &MissingHostsError{Hosts: missing}
 	}
 	return nil
