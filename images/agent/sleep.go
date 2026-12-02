@@ -153,16 +153,34 @@ func maybeSleep(api *kubeAPI, now time.Time, in sleepInput) {
 	// Whatever happens next, the idle clock starts over: a refused sleep
 	// is retried after another full wait, not every five seconds.
 	touch(awakePath())
-	if err := api.setAsleep(true); err != nil {
-		fmt.Fprintf(os.Stderr, "sleep: cannot mark the session asleep: %v\n", err)
-		return
-	}
+	// Scale first, mark after: a session marked asleep with its pod still
+	// up reads as waking. The pod has its grace period to write the mark.
 	if err := api.scaleToZero(); err != nil {
 		fmt.Fprintf(os.Stderr, "sleep: cannot scale to zero (run `tiny init` to allow idle sleep): %v\n", err)
-		_ = api.setAsleep(false)
 		return
 	}
+	// This pod is going: it must not clear the mark it is about to set.
+	touch(sleptPath())
+	if err := api.setAsleep(true); err != nil {
+		fmt.Fprintf(os.Stderr, "sleep: scaled to zero but cannot mark the session asleep: %v\n", err)
+	}
 	fmt.Fprintf(os.Stderr, "sleep: idle for %d minutes, scaled to zero\n", in.minutes)
+}
+
+func sleptPath() string { return filepath.Join(podDir(), "slept") }
+
+// wokeUp clears the asleep mark once this pod's agent takes input, so the
+// session shows as waking until the first reply can actually start.
+func wokeUp(api *kubeAPI, asleep, ready bool) {
+	if !asleep || !ready {
+		return
+	}
+	if _, err := os.Stat(sleptPath()); err == nil {
+		return // the pod that went to sleep, in its last seconds
+	}
+	if err := api.setAsleep(false); err != nil {
+		fmt.Fprintf(os.Stderr, "sleep: cannot clear the asleep mark: %v\n", err)
+	}
 }
 
 func (a *kubeAPI) setAsleep(asleep bool) error {

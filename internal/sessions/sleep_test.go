@@ -71,8 +71,10 @@ func TestMessageWakesASleepingSession(t *testing.T) {
 		t.Fatalf("replicas after a message = %d, want 1", n)
 	}
 	se := napping(t, c)
-	if se.Status.Asleep {
-		t.Fatal("still marked asleep after waking")
+	// The new pod clears the mark once its agent takes input; until then
+	// the fleet shows it waking.
+	if !se.Status.Asleep {
+		t.Fatal("the client cleared the asleep mark; the pod must, when its agent is ready")
 	}
 	if len(se.Spec.Inbox) != 1 || se.Spec.Inbox[0].Text != "are you there?" {
 		t.Fatalf("inbox = %+v", se.Spec.Inbox)
@@ -131,5 +133,25 @@ func TestSetIdleSleep(t *testing.T) {
 	}
 	if m := napping(t, c).Spec.IdleSleepMinutes; m != nil {
 		t.Fatalf("default left %d", *m)
+	}
+}
+
+// While the woken pod is up but its agent isn't ready, the session reads
+// as waking, not asleep and not waiting.
+func TestRowWaking(t *testing.T) {
+	se := session("nap", "Running", time.Hour, time.Now())
+	se.Status.Asleep = true
+	se.Status.Turn = "idle"
+	up := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "nap-agent-1-a"}}
+	r := join([]agentsv1.Session{se}, nil, map[string]*corev1.Pod{"nap": up}, time.Now()).Rows[0]
+	if !r.Waking || r.Asleep || phaseWord(r) != "waking up" {
+		t.Fatalf("waking=%v asleep=%v word=%q", r.Waking, r.Asleep, phaseWord(r))
+	}
+	// The pod that just went to sleep, terminating: still asleep.
+	gone := up.DeepCopy()
+	gone.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+	r = join([]agentsv1.Session{se}, nil, map[string]*corev1.Pod{"nap": gone}, time.Now()).Rows[0]
+	if r.Waking || !r.Asleep {
+		t.Fatalf("terminating pod: waking=%v asleep=%v", r.Waking, r.Asleep)
 	}
 }

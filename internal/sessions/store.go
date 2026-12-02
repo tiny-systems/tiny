@@ -76,6 +76,9 @@ type Row struct {
 	// Asleep is a session whose pod scaled itself to zero after waiting
 	// idle; the next message wakes it.
 	Asleep bool
+	// Waking is an asleep session whose new pod is up but whose agent is
+	// not ready for input yet: the slow first reply after a sleep.
+	Waking bool
 	// Command marks a command session (agent "command"); Exit is its exit
 	// code once the command has finished.
 	Command bool
@@ -97,6 +100,8 @@ func (r Row) Glyph() string {
 		return "⏸"
 	case r.Asleep:
 		return "☾"
+	case r.Waking:
+		return "◌"
 	case r.Phase == string(agentsv1.SessionRunning):
 		return "●"
 	case r.Phase == string(agentsv1.SessionDone):
@@ -270,6 +275,10 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 		if live[se.Name] == nil && se.Status.Phase != "" {
 			phase = string(se.Status.Phase)
 		}
+		// Asleep until the new pod's agent clears the mark; while that pod
+		// is up but the agent isn't, the session is waking.
+		asleep := se.Status.Asleep && se.Annotations[PausedAnnotation] != trueWord
+		waking := asleep && live[se.Name] != nil && live[se.Name].DeletionTimestamp == nil
 		snap.Rows = append(snap.Rows, Row{
 			Name:        se.Name,
 			Parent:      se.Labels["tinysystems.io/parent"],
@@ -297,7 +306,8 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 			Question: open[se.Name],
 			Shown:    se.Status.Shown,
 			Paused:   se.Annotations[PausedAnnotation] == trueWord,
-			Asleep:   se.Status.Asleep && se.Annotations[PausedAnnotation] != trueWord,
+			Asleep:   asleep && !waking,
+			Waking:   waking,
 			Command:  se.Spec.Agent == commandAgent,
 			Agent:    se.Spec.Agent,
 		})
@@ -529,7 +539,6 @@ func (s *Store) Resume(ctx context.Context, name string) error {
 	if err := s.scaleWorkload(ctx, name, 1); err != nil {
 		return err
 	}
-	s.clearAsleep(ctx, name)
 	return s.setPaused(ctx, name, false)
 }
 
@@ -544,24 +553,12 @@ func (s *Store) Wake(ctx context.Context, name string) (bool, error) {
 	if !se.Status.Asleep || se.Annotations[PausedAnnotation] == trueWord {
 		return false, nil
 	}
+	// It stays marked asleep, and shows as waking, until its new pod's
+	// agent can take the message; the pod clears the mark then.
 	if err := s.scaleWorkload(ctx, name, 1); err != nil {
 		return true, err
 	}
-	s.clearAsleep(ctx, name)
 	return true, nil
-}
-
-// clearAsleep shows a woken session as waking at once; its new pod clears
-// the flag too, so a failure here costs nothing.
-func (s *Store) clearAsleep(ctx context.Context, name string) {
-	_ = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		cur, err := s.session(ctx, name)
-		if err != nil || !cur.Status.Asleep {
-			return err
-		}
-		cur.Status.Asleep = false
-		return s.Kube.Client.Status().Update(ctx, cur)
-	})
 }
 
 // SetIdleSleep changes how long a session waits for a message before it

@@ -989,6 +989,9 @@ func phaseWord(row Row) string {
 	if row.Asleep {
 		return "asleep"
 	}
+	if row.Waking {
+		return "waking up"
+	}
 	if row.Phase == "" {
 		return "…"
 	}

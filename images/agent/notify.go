@@ -705,11 +705,20 @@ func deliverInbox() {
 			IdleSleepMinutes *int32         `json:"idleSleepMinutes"`
 		} `json:"spec"`
 		Status struct {
-			Turn string `json:"turn"`
+			Turn   string `json:"turn"`
+			Asleep bool   `json:"asleep"`
 		} `json:"status"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&session); err != nil {
 		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	tmux := filepath.Join(filepath.Dir(exe), "tmux")
+	if session.Status.Asleep {
+		wokeUp(api, true, promptReady(tmux))
 	}
 	delivered := readDelivered()
 	pending := len(toDeliver(session.Spec.Inbox, delivered, true)) > 0
@@ -722,12 +731,6 @@ func deliverInbox() {
 	if len(session.Spec.Inbox) == 0 && len(session.Spec.Schedules) == 0 {
 		return
 	}
-
-	exe, err := os.Executable()
-	if err != nil {
-		return
-	}
-	tmux := filepath.Join(filepath.Dir(exe), "tmux")
 
 	// The agent's prompt only accepts input once its UI is up. Before that
 	// tmux exists and send-keys SUCCEEDS, typing into the boot splash where

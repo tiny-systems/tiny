@@ -62,3 +62,14 @@ func TestLastActivityStartsWithThePod(t *testing.T) {
 }
 
 func osChtimes(path string, at time.Time) error { return os.Chtimes(path, at, at) }
+
+// The pod that put itself to sleep never clears the mark in its last
+// seconds, and nothing is cleared before the agent takes input.
+func TestWokeUpGuards(t *testing.T) {
+	podStateDir = t.TempDir()
+	t.Cleanup(func() { podStateDir = "" })
+	wokeUp(nil, true, false) // not ready: no call (a nil api would panic)
+	wokeUp(nil, false, true) // not asleep
+	touch(sleptPath())
+	wokeUp(nil, true, true) // the pod going to sleep
+}
