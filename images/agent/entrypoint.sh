@@ -293,9 +293,15 @@ if [ -n "${MINIO_ROOT_USER:-}" ] && [ -n "${TINY_STORE_ENDPOINT:-}" ]; then
     && echo "tiny: artifact store wired (mc alias: store)"
 fi
 
-# House rules travel as CLAUDE.md — written once so the user can evolve it.
-if [ ! -f "$WORKSPACE/CLAUDE.md" ]; then
-  cat > "$WORKSPACE/CLAUDE.md" <<'MD'
+# --- house rules ---
+# House rules travel as CLAUDE.md, and as AGENTS.md and GEMINI.md for the
+# other agents. Tiny's part sits between two marker lines and is rewritten
+# on every start, so a session made by an older release follows today's
+# rules; whatever the user writes outside the markers stays.
+TINY_RULES_BEGIN='<!-- tiny: the house rules below are rewritten on every start; add your own outside this block -->'
+TINY_RULES_END='<!-- tiny: end of house rules -->'
+house_rules() {
+  cat <<'MD'
 # You are a tiny session
 
 You run as a Kubernetes pod with a persistent workspace; your operator
@@ -355,17 +361,47 @@ watches a fleet screen, not this terminal.
   or that a pull request will open by itself. Committing without
   bundling leaves the work stranded in the pod.
 MD
-fi
+}
 
-# Codex reads AGENTS.md where claude reads CLAUDE.md — same rules, both
-# names, so either agent (and a human editing one file) stays covered.
-if [ ! -f "$WORKSPACE/AGENTS.md" ]; then
-  cp "$WORKSPACE/CLAUDE.md" "$WORKSPACE/AGENTS.md" 2>/dev/null || true
-fi
-# And gemini reads GEMINI.md.
-if [ ! -f "$WORKSPACE/GEMINI.md" ]; then
-  cp "$WORKSPACE/CLAUDE.md" "$WORKSPACE/GEMINI.md" 2>/dev/null || true
-fi
+# refresh_rules FILE puts today's house rules into FILE.
+refresh_rules() {
+  f=$1
+  blk="$f.tiny-rules"
+  tmp="$f.tiny-new"
+  { printf '%s\n' "$TINY_RULES_BEGIN"; house_rules; printf '%s\n' "$TINY_RULES_END"; } > "$blk"
+  if [ ! -f "$f" ]; then
+    mv "$blk" "$f"
+    return
+  fi
+  if grep -qxF "$TINY_RULES_BEGIN" "$f" && grep -qxF "$TINY_RULES_END" "$f"; then
+    awk -v b="$TINY_RULES_BEGIN" -v e="$TINY_RULES_END" -v blk="$blk" '
+      $0 == b { while ((getline l < blk) > 0) print l; skip = 1; next }
+      skip && $0 == e { skip = 0; next }
+      !skip { print }' "$f" > "$tmp"
+  elif [ "$(head -n 1 "$f")" = "# You are a tiny session" ]; then
+    # Written by a release before the markers: tiny's text runs to its
+    # last line, and anything after that is the user's.
+    last=$(grep -n -e 'stranded in the pod\.$' -e 'they report through their titles\.$' "$f" | tail -n 1 | cut -d: -f1)
+    if [ -z "$last" ]; then
+      rm -f "$blk"
+      return
+    fi
+    { cat "$blk"; tail -n +"$((last + 1))" "$f"; } > "$tmp"
+  else
+    # The user's own file, not one tiny wrote: leave it be.
+    rm -f "$blk"
+    return
+  fi
+  cat "$tmp" > "$f"
+  rm -f "$tmp" "$blk"
+}
+# --- end house rules ---
+
+# Codex reads AGENTS.md and gemini GEMINI.md where claude reads CLAUDE.md:
+# same rules under every name, so any agent stays covered.
+for rules_file in CLAUDE.md AGENTS.md GEMINI.md; do
+  refresh_rules "$WORKSPACE/$rules_file" || true
+done
 
 # Handoff: the CLI ships a laptop session's workspace and transcript AFTER
 # the pod starts. The agent must not start first — it would mint a fresh
