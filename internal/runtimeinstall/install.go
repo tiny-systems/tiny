@@ -39,7 +39,7 @@ import (
 
 // ConfirmPrompt is what the CLI shows before first-contact install — kept
 // beside the manifests so the words can't drift from what gets applied.
-const ConfirmPrompt = "install the tiny session runtime (2 CRDs + a ServiceAccount — no pods)"
+const ConfirmPrompt = "install the tiny session runtime (2 CRDs, a ServiceAccount and its admission policy — no pods)"
 
 // Installed reports whether the runtime is already present — listing
 // Sessions proves the CRD is served. Only a missing kind means "not

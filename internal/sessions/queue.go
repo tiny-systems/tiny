@@ -108,3 +108,8 @@ func (s *Store) delivered(ctx context.Context, se *agentsv1.Session) (map[string
 	}
 	return done, nil
 }
+
+// Session reads one session.
+func (s *Store) Session(ctx context.Context, name string) (*agentsv1.Session, error) {
+	return s.session(ctx, name)
+}

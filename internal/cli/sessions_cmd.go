@@ -93,6 +93,7 @@ func newNewCmd() *cobra.Command {
 	var unconfined bool
 	var runtimeClass string
 	var noAttachHint bool
+	var idleSleep string
 	cmd := &cobra.Command{
 		Use:   "new [task]",
 		Short: "Start a coding-agent session on the cluster",
@@ -107,6 +108,10 @@ func newNewCmd() *cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			task := strings.TrimSpace(strings.Join(args, " "))
+			sleepAfter, err := parseIdleSleep(idleSleep)
+			if err != nil {
+				return err
+			}
 			if dir != "" && repo != "" {
 				return fmt.Errorf("--dir and --repo both name a workspace source; pick one")
 			}
@@ -140,6 +145,7 @@ func newNewCmd() *cobra.Command {
 				Name: name, Task: task, Repo: repo,
 				Image: image, Agent: agent, Model: model,
 				CPU: cpu, Memory: memory, User: user, Unconfined: unconfined, RuntimeClass: runtimeClass,
+				IdleSleep: sleepAfter,
 				// A shipped folder arrives after the pod starts, so the
 				// entrypoint must wait for it instead of starting the agent
 				// on an empty workspace.
@@ -186,6 +192,7 @@ func newNewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&runtimeClass, "runtime-class", "", "run the session under a sandboxed runtime the cluster provides, e.g. gvisor or kata (the RuntimeClass must exist); default: the namespace sandbox (tiny sandbox), none to opt out")
 	cmd.Flags().BoolVar(&unconfined, "unconfined", false, "lift the seccomp/capability hardening — for rootless buildah and podman, which need user namespaces")
 	cmd.Flags().BoolVar(&noAttachHint, "quiet", false, "skip the follow-up hint")
+	cmd.Flags().StringVar(&idleSleep, "idle-sleep", "", "sleep after waiting this long for a message (e.g. 30m, 2h; off never sleeps); default 30m. A message wakes it")
 	return cmd
 }
 

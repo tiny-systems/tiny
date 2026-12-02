@@ -34,6 +34,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  # Idle sleep: a session's pod scales its own Deployment to zero after it
+  # has waited long enough for a message. RBAC cannot say "own" or "zero";
+  # the admission policy below does, and refuses everything else.
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -46,3 +52,42 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: tiny-session
+---
+# The scale right above, narrowed to what idle sleep needs: a session pod
+# may only scale the Deployment that owns it, and only to zero. Waking is
+# a human's (or their client's) job. Cluster-scoped, shared by every
+# namespace tiny is installed in; the pod's name comes from its bound
+# service-account token (Kubernetes 1.30+), so it cannot be claimed.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-session-sleep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        resources: ["deployments/scale"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: tiny-session-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:') &&
+        request.userInfo.username.endsWith(':tiny-session')
+  validations:
+    - expression: "object.spec.replicas == 0"
+      message: "a tiny session may only put itself to sleep (scale to zero)"
+    - expression: >-
+        'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+        request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(p,
+          p.matches('^' + request.name + '-[a-z0-9]+-[a-z0-9]+$'))
+      message: "a tiny session may only scale its own deployment"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-session-sleep
+spec:
+  policyName: tiny-session-sleep
+  validationActions: ["Deny"]

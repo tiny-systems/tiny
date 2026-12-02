@@ -73,6 +73,9 @@ type Row struct {
 	Age         time.Duration
 	Question    *agentsv1.Question // open (unanswered) question, newest wins
 	Paused      bool               // workload scaled to zero on purpose
+	// Asleep is a session whose pod scaled itself to zero after waiting
+	// idle; the next message wakes it.
+	Asleep bool
 	// Command marks a command session (agent "command"); Exit is its exit
 	// code once the command has finished.
 	Command bool
@@ -92,6 +95,8 @@ func (r Row) Glyph() string {
 		return "✳"
 	case r.Paused:
 		return "⏸"
+	case r.Asleep:
+		return "☾"
 	case r.Phase == string(agentsv1.SessionRunning):
 		return "●"
 	case r.Phase == string(agentsv1.SessionDone):
@@ -292,6 +297,7 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 			Question: open[se.Name],
 			Shown:    se.Status.Shown,
 			Paused:   se.Annotations[PausedAnnotation] == trueWord,
+			Asleep:   se.Status.Asleep && se.Annotations[PausedAnnotation] != trueWord,
 			Command:  se.Spec.Agent == commandAgent,
 			Agent:    se.Spec.Agent,
 		})
@@ -427,6 +433,9 @@ type CreateOpts struct {
 	Command []string
 	// MCPServers are extra MCP servers the agent registers next to tiny's.
 	MCPServers []agentsv1.MCPServer
+	// IdleSleep is minutes of waiting before the session sleeps; nil is
+	// the default, 0 never.
+	IdleSleep *int32
 }
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
@@ -451,6 +460,7 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	}
 	se.Spec.Unconfined = o.Unconfined
 	se.Spec.RuntimeClassName = o.RuntimeClass
+	se.Spec.IdleSleepMinutes = o.IdleSleep
 	se.Spec.MCPServers = o.MCPServers
 	if o.Name != "" {
 		se.Name = o.Name
@@ -519,8 +529,64 @@ func (s *Store) Resume(ctx context.Context, name string) error {
 	if err := s.scaleWorkload(ctx, name, 1); err != nil {
 		return err
 	}
+	s.clearAsleep(ctx, name)
 	return s.setPaused(ctx, name, false)
 }
+
+// Wake brings back a session that put itself to sleep after waiting idle.
+// It reports whether the session was asleep. A paused session stays
+// paused: pausing is a person's decision, and only Resume undoes it.
+func (s *Store) Wake(ctx context.Context, name string) (bool, error) {
+	se, err := s.session(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	if !se.Status.Asleep || se.Annotations[PausedAnnotation] == trueWord {
+		return false, nil
+	}
+	if err := s.scaleWorkload(ctx, name, 1); err != nil {
+		return true, err
+	}
+	s.clearAsleep(ctx, name)
+	return true, nil
+}
+
+// clearAsleep shows a woken session as waking at once; its new pod clears
+// the flag too, so a failure here costs nothing.
+func (s *Store) clearAsleep(ctx context.Context, name string) {
+	_ = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cur, err := s.session(ctx, name)
+		if err != nil || !cur.Status.Asleep {
+			return err
+		}
+		cur.Status.Asleep = false
+		return s.Kube.Client.Status().Update(ctx, cur)
+	})
+}
+
+// SetIdleSleep changes how long a session waits for a message before it
+// sleeps; nil is the default, 0 never. A running pod reads it on its next
+// tick.
+func (s *Store) SetIdleSleep(ctx context.Context, name string, minutes *int32) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		se, err := s.session(ctx, name)
+		if err != nil {
+			return err
+		}
+		se.Spec.IdleSleepMinutes = minutes
+		if err := s.Kube.Client.Update(ctx, se); err != nil {
+			return err
+		}
+		if minutes != nil && se.Spec.IdleSleepMinutes == nil {
+			return ErrIdleSleepUnsupported
+		}
+		return nil
+	})
+}
+
+// ErrIdleSleepUnsupported is a cluster whose Session CRD predates idle
+// sleep: the API server dropped the setting without a word.
+var ErrIdleSleepUnsupported = errors.New("this cluster's tiny is too old for idle sleep; run tiny init to upgrade it")
 
 // PauseAll pauses every session not already paused. Reversible and cheap,
 // so unlike DeleteAll it needs no typed confirmation. Returns how many it
@@ -1124,6 +1190,17 @@ func (s *Store) sendText(ctx context.Context, session, text string, queued bool)
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("empty message")
 	}
+	if err := s.appendInbox(ctx, session, text, queued); err != nil {
+		return err
+	}
+	// A sleeping session wakes for its mail; the new pod delivers it.
+	if _, err := s.Wake(ctx, session); err != nil {
+		return fmt.Errorf("message saved, but the session could not wake: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) appendInbox(ctx context.Context, session, text string, queued bool) error {
 	// The sidecar updates status on its own clock; a read-modify-write
 	// without retry silently drops messages on conflict.
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {

@@ -313,6 +313,11 @@ func (in *SessionSpec) DeepCopyInto(out *SessionSpec) {
 		*out = new(int64)
 		**out = **in
 	}
+	if in.IdleSleepMinutes != nil {
+		in, out := &in.IdleSleepMinutes, &out.IdleSleepMinutes
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Inbox != nil {
 		in, out := &in.Inbox, &out.Inbox
 		*out = make([]InboxMessage, len(*in))

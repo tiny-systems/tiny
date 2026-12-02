@@ -680,38 +680,12 @@ func toDeliver(inbox []inboxMessage, delivered map[string]bool, idle bool) []inb
 // undelivered message into the agent's prompt, and records delivered ids on
 // the workspace so a replacement pod replays only what never landed.
 func deliverInbox() {
-	name := os.Getenv("TINY_SESSION_NAME")
-	if name == "" {
+	api, ok := newKubeAPI()
+	if !ok {
 		return
 	}
-	nsRaw, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-	if err != nil {
-		return
-	}
-	token, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
-	if err != nil {
-		return
-	}
-	caPool := x509.NewCertPool()
-	if ca, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"); err == nil {
-		caPool.AppendCertsFromPEM(ca)
-	}
-	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
-	if host == "" || port == "" {
-		return
-	}
-	url := fmt.Sprintf("https://%s/apis/agents.tinysystems.io/v1alpha1/namespaces/%s/sessions/%s",
-		net.JoinHostPort(host, port), strings.TrimSpace(string(nsRaw)), name)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	c := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}},
-	}
-	resp, err := c.Do(req)
+	url := api.sessionURL()
+	resp, err := api.do(http.MethodGet, url, "", nil)
 	if err != nil {
 		// Loud on purpose. A silent return here is how an unreachable API
 		// server looks exactly like an empty inbox: the session sits
@@ -726,8 +700,9 @@ func deliverInbox() {
 	}
 	var session struct {
 		Spec struct {
-			Inbox     []inboxMessage `json:"inbox"`
-			Schedules []schedule     `json:"schedules"`
+			Inbox            []inboxMessage `json:"inbox"`
+			Schedules        []schedule     `json:"schedules"`
+			IdleSleepMinutes *int32         `json:"idleSleepMinutes"`
 		} `json:"spec"`
 		Status struct {
 			Turn string `json:"turn"`
@@ -736,18 +711,18 @@ func deliverInbox() {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&session); err != nil {
 		return
 	}
+	delivered := readDelivered()
+	pending := len(toDeliver(session.Spec.Inbox, delivered, true)) > 0
+	maybeSleep(api, time.Now(), sleepInput{
+		minutes:   idleMinutes(session.Spec.IdleSleepMinutes),
+		turn:      session.Status.Turn,
+		pending:   pending,
+		schedules: activeSchedules(session.Spec.Schedules),
+	})
 	if len(session.Spec.Inbox) == 0 && len(session.Spec.Schedules) == 0 {
 		return
 	}
 
-	const deliveredPath = "/workspace/.tiny/inbox-delivered"
-	raw, _ := os.ReadFile(deliveredPath)
-	delivered := map[string]bool{}
-	for id := range strings.SplitSeq(string(raw), "\n") {
-		if id != "" {
-			delivered[id] = true
-		}
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		return
@@ -790,6 +765,77 @@ func deliverInbox() {
 			markFired(msg.schedule, time.Now())
 		}
 	}
+}
+
+// deliveredPath lists the inbox ids already typed in, on the workspace so
+// a replacement pod replays only what never landed.
+var deliveredPath = "/workspace/.tiny/inbox-delivered"
+
+func readDelivered() map[string]bool {
+	raw, _ := os.ReadFile(deliveredPath)
+	delivered := map[string]bool{}
+	for id := range strings.SplitSeq(string(raw), "\n") {
+		if id != "" {
+			delivered[id] = true
+		}
+	}
+	return delivered
+}
+
+// kubeAPI is raw HTTPS to the API server with the pod's service-account
+// token: no client-go in this tiny binary.
+type kubeAPI struct {
+	base, ns, session, token string
+	c                        *http.Client
+}
+
+func newKubeAPI() (*kubeAPI, bool) {
+	name := os.Getenv("TINY_SESSION_NAME")
+	if name == "" {
+		return nil, false
+	}
+	nsRaw, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+	if err != nil {
+		return nil, false
+	}
+	token, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
+	if err != nil {
+		return nil, false
+	}
+	caPool := x509.NewCertPool()
+	if ca, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"); err == nil {
+		caPool.AppendCertsFromPEM(ca)
+	}
+	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
+	if host == "" || port == "" {
+		return nil, false
+	}
+	return &kubeAPI{
+		base:    "https://" + net.JoinHostPort(host, port),
+		ns:      strings.TrimSpace(string(nsRaw)),
+		session: name,
+		token:   strings.TrimSpace(string(token)),
+		c: &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}},
+		},
+	}, true
+}
+
+func (a *kubeAPI) sessionURL() string {
+	return fmt.Sprintf("%s/apis/agents.tinysystems.io/v1alpha1/namespaces/%s/sessions/%s", a.base, a.ns, a.session)
+}
+
+func (a *kubeAPI) do(method, url, contentType string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequest(method, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	return a.c.Do(req)
 }
 
 // schedule is one spec.schedules entry (api/v1alpha1.Schedule).

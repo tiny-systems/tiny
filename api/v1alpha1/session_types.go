@@ -86,6 +86,14 @@ type SessionSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	RuntimeClassName string `json:"runtimeClassName,omitempty"`
+	// IdleSleepMinutes puts the session to sleep after this many minutes of
+	// waiting for a message: its pod scales itself to zero, keeping the
+	// workspace and transcript, and the next message wakes it. Unset is
+	// DefaultIdleSleepMinutes; 0 never sleeps. A session with schedules
+	// stays awake, since its pod's clock sends them.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	IdleSleepMinutes *int32 `json:"idleSleepMinutes,omitempty"`
 	// Inbox is the durable mailbox: messages for the agent, appended by
 	// humans (the fleet screen's m key) and delivered into the agent's
 	// prompt by its own pod — surviving restarts, usage-limit pauses, and
@@ -239,6 +247,11 @@ type SessionStatus struct {
 	// +optional
 	// +kubebuilder:validation:Enum=busy;idle
 	Turn string `json:"turn,omitempty"`
+	// Asleep is set by the session's own pod when it scaled itself to zero
+	// after IdleSleepMinutes of waiting. The next message wakes it; the new
+	// pod clears it.
+	// +optional
+	Asleep bool `json:"asleep,omitempty"`
 	// Usage is the agent container's own accounting, self-reported from its
 	// cgroup every ~30s — no metrics-server, no cluster-scoped RBAC.
 	// +optional
@@ -251,6 +264,10 @@ type SessionStatus struct {
 	// +kubebuilder:validation:MaxItems=20
 	Shown []ShownFile `json:"shown,omitempty"`
 }
+
+// DefaultIdleSleepMinutes is how long a session waits for a message
+// before it sleeps, when its spec does not say.
+const DefaultIdleSleepMinutes = 30
 
 // MaxShown is how many show_user entries a session keeps.
 const MaxShown = 20

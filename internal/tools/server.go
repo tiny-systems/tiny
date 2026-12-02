@@ -327,6 +327,8 @@ func (s *Server) AnnounceRunning(ctx context.Context) {
 	se.Status.Phase = tinyv1.SessionRunning
 	se.Status.Pod = ref.Pod
 	se.Status.Message = ""
+	// A pod that starts is awake, whoever woke it.
+	se.Status.Asleep = false
 	_ = s.Client.Status().Update(ctx, se)
 }
 

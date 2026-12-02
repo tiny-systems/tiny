@@ -355,7 +355,7 @@ func (m Model) togglePause() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	r, store := row, m.store
-	resume := r.Paused
+	resume := r.Paused || r.Asleep
 	if resume {
 		m.status = "resuming " + r.Name + "…"
 	} else {
@@ -961,7 +961,7 @@ func (m Model) listHints() string {
 		hints += "  [v] view latest file"
 	}
 	pr := "[p] pause"
-	if row, ok := m.selected(); ok && row.Paused {
+	if row, ok := m.selected(); ok && (row.Paused || row.Asleep) {
 		pr = "[p] resume"
 	}
 	return hints + "  [m] message  " + pr + "  [b] broadcast  [d] delete  [n] new  [q] quit"
@@ -985,6 +985,9 @@ func phaseWord(row Row) string {
 	}
 	if row.Paused {
 		return "paused"
+	}
+	if row.Asleep {
+		return "asleep"
 	}
 	if row.Phase == "" {
 		return "…"

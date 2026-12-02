@@ -79,6 +79,16 @@ spec:
                   type: string
                 maxItems: 32
                 type: array
+              idleSleepMinutes:
+                description: |-
+                  IdleSleepMinutes puts the session to sleep after this many minutes of
+                  waiting for a message: its pod scales itself to zero, keeping the
+                  workspace and transcript, and the next message wakes it. Unset is
+                  DefaultIdleSleepMinutes; 0 never sleeps. A session with schedules
+                  stays awake, since its pod's clock sends them.
+                format: int32
+                minimum: 0
+                type: integer
               image:
                 description: |-
                   Agent image to run. The image owns how the agent is started (tmux,
@@ -325,6 +335,12 @@ spec:
                   the Stop hook on every turn end — the always-actual line a fleet
                   screen shows. Title is intent; Activity is now.
                 type: string
+              asleep:
+                description: |-
+                  Asleep is set by the session's own pod when it scaled itself to zero
+                  after IdleSleepMinutes of waiting. The next message wakes it; the new
+                  pod clears it.
+                type: boolean
               conversationName:
                 description: |-
                   ConversationName is the name the agent gave its conversation: the
