@@ -115,3 +115,36 @@ func TestRefreshRulesLeavesAUsersOwnFile(t *testing.T) {
 		t.Errorf("user's file changed:\n%s", got)
 	}
 }
+
+// The conversation's name is the latest /rename, else Claude Code's own
+// generated title, else nothing.
+func TestConversationName(t *testing.T) {
+	dir := t.TempDir()
+	write := func(lines ...string) string {
+		f := filepath.Join(dir, "t.jsonl")
+		if err := os.WriteFile(f, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	ai := func(s string) string { return `{"type":"ai-title","aiTitle":"` + s + `"}` }
+	custom := func(s string) string { return `{"type":"custom-title","customTitle":"` + s + `"}` }
+	cases := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"nothing", []string{`{"type":"user","message":{"content":"hi"}}`}, ""},
+		{"ai title", []string{ai("Old idea"), ai("Fix checkout test")}, "Fix checkout test"},
+		{"rename wins", []string{custom("Checkout"), ai("Fix checkout test")}, "Checkout"},
+		{"latest rename", []string{custom("First"), custom("Second")}, "Second"},
+	}
+	for _, c := range cases {
+		if got := conversationName(write(c.lines...)); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := conversationName(""); got != "" {
+		t.Errorf("no transcript: %q", got)
+	}
+}

@@ -53,22 +53,26 @@ func (s *Store) Target() string {
 // Row is one line of the fleet screen: a session joined with its open
 // question, if any.
 type Row struct {
-	Name     string
-	Parent   string // spawning session, when this one was born via session_create
-	Depth    int    // 0 for roots; children indent under their parent
-	Phase    string
-	Title    string // the agent's declared intent (status.title)
-	Activity string // the agent's latest turn tail (status.activity) — always current
-	Turn     string // "busy" mid-turn, "idle" when it waits for a message, "" when unknown
-	CPU      string // self-reported cgroup sample
-	Mem      string
-	Message  string // status.message — why a session is stuck, when it is
-	Task     string
-	Agent    string // claude, codex, gemini, command ("" is claude)
-	Pod      string
-	Age      time.Duration
-	Question *agentsv1.Question // open (unanswered) question, newest wins
-	Paused   bool               // workload scaled to zero on purpose
+	Name   string
+	Parent string // spawning session, when this one was born via session_create
+	Depth  int    // 0 for roots; children indent under their parent
+	Phase  string
+	Title  string // the agent's declared intent (status.title)
+	// DisplayName is what to call the session: the operator's own name for it
+	// (DisplayNameAnnotation), else the agent's name for its conversation
+	// (status.conversationName). Empty when neither exists yet.
+	DisplayName string
+	Activity    string // the agent's latest turn tail (status.activity) — always current
+	Turn        string // "busy" mid-turn, "idle" when it waits for a message, "" when unknown
+	CPU         string // self-reported cgroup sample
+	Mem         string
+	Message     string // status.message — why a session is stuck, when it is
+	Task        string
+	Agent       string // claude, codex, gemini, command ("" is claude)
+	Pod         string
+	Age         time.Duration
+	Question    *agentsv1.Question // open (unanswered) question, newest wins
+	Paused      bool               // workload scaled to zero on purpose
 	// Command marks a command session (agent "command"); Exit is its exit
 	// code once the command has finished.
 	Command bool
@@ -262,14 +266,15 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 			phase = string(se.Status.Phase)
 		}
 		snap.Rows = append(snap.Rows, Row{
-			Name:     se.Name,
-			Parent:   se.Labels["tinysystems.io/parent"],
-			Phase:    phase,
-			Title:    se.Status.Title,
-			Activity: se.Status.Activity,
-			Turn:     se.Status.Turn,
-			Message:  message,
-			Task:     se.Spec.Task,
+			Name:        se.Name,
+			Parent:      se.Labels["tinysystems.io/parent"],
+			Phase:       phase,
+			Title:       se.Status.Title,
+			DisplayName: humanName(&se),
+			Activity:    se.Status.Activity,
+			Turn:        se.Status.Turn,
+			Message:     message,
+			Task:        se.Spec.Task,
 			CPU: func() string {
 				if se.Status.Usage != nil {
 					return se.Status.Usage.CPU
@@ -997,6 +1002,49 @@ const OriginAnnotation = "tinysystems.io/origin"
 // on purpose. The PVC and transcript stay; only the pod (and its CPU and
 // memory) go. Resume scales it back and the agent replays the transcript.
 const PausedAnnotation = "tinysystems.io/paused"
+
+// DisplayNameAnnotation holds the name the operator gave a session. It
+// wins over the agent's own name for its conversation.
+const DisplayNameAnnotation = "tinysystems.io/display-name"
+
+// maxDisplayName caps a session's human name; it labels a row, not a text.
+const maxDisplayName = 80
+
+// humanName is what to call a session: the operator's name for it, else
+// the agent's.
+func humanName(se *agentsv1.Session) string {
+	if n := strings.TrimSpace(se.Annotations[DisplayNameAnnotation]); n != "" {
+		return n
+	}
+	return strings.TrimSpace(se.Status.ConversationName)
+}
+
+// Rename gives a session the operator's own name. An empty name removes
+// it, so the agent's name for its conversation shows again.
+func (s *Store) Rename(ctx context.Context, name, display string) error {
+	display = strings.Join(strings.Fields(display), " ")
+	if len([]rune(display)) > maxDisplayName {
+		return fmt.Errorf("a name is at most %d characters", maxDisplayName)
+	}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cur := &agentsv1.Session{}
+		if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, cur); err != nil {
+			return err
+		}
+		if cur.Annotations[DisplayNameAnnotation] == display {
+			return nil
+		}
+		if display == "" {
+			delete(cur.Annotations, DisplayNameAnnotation)
+		} else {
+			if cur.Annotations == nil {
+				cur.Annotations = map[string]string{}
+			}
+			cur.Annotations[DisplayNameAnnotation] = display
+		}
+		return s.Kube.Client.Update(ctx, cur)
+	})
+}
 
 // SetOrigin stamps the origin on a session. It creates nothing, so the
 // caller must run it AFTER the session exists — a missing session is a

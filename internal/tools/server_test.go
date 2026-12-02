@@ -229,4 +229,13 @@ func TestAttentionTracksTheTurn(t *testing.T) {
 	if st := post(map[string]string{msgKey: "", "reason": "stop"}); st.Turn != "idle" || st.Activity != "Done: badge added." {
 		t.Fatalf("after an empty stop turn = %q activity = %q", st.Turn, st.Activity)
 	}
+	const nameKey, wantName = "name", "Add README badge"
+	// The agent's name for its conversation rides on a stop, cleaned to
+	// one short line; a stop without one keeps the last.
+	if st := post(map[string]string{"reason": "stop", nameKey: "  Add README\nbadge\t"}); st.ConversationName != wantName {
+		t.Fatalf("conversation name = %q", st.ConversationName)
+	}
+	if st := post(map[string]string{"reason": "stop"}); st.ConversationName != wantName {
+		t.Fatalf("a stop without a name changed it to %q", st.ConversationName)
+	}
 }

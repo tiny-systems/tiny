@@ -27,6 +27,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
@@ -185,6 +186,8 @@ type attentionRequest struct {
 	Message string `json:"message"`
 	Session string `json:"session,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// The agent's name for its conversation, reason "stop" only.
+	Name string `json:"name,omitempty"`
 	// Self-reported cgroup sample, reason "usage" only.
 	CPU    string `json:"cpu,omitempty"`
 	Memory string `json:"memory,omitempty"`
@@ -199,6 +202,16 @@ const (
 	reasonStop = "stop"
 	reasonBusy = tinyv1.TurnBusy
 )
+
+// cleanName makes a hook's conversation name safe to show: one line, no
+// control characters, at most 80 characters.
+func cleanName(n string) string {
+	n = strings.Join(strings.FieldsFunc(n, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if r := []rune(n); len(r) > 80 {
+		n = string(r[:80])
+	}
+	return n
+}
 
 func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -235,6 +248,9 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 					turn = tinyv1.TurnIdle
 					if msg := strings.TrimSpace(in.Message); msg != "" {
 						se.Status.Activity = msg
+					}
+					if n := cleanName(in.Name); n != "" {
+						se.Status.ConversationName = n
 					}
 				}
 				se.Status.Turn = turn

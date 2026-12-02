@@ -221,6 +221,12 @@ type SessionStatus struct {
 	// Written by the session's sidecar via the set_title tool.
 	// +optional
 	Title string `json:"title,omitempty"`
+	// ConversationName is the name the agent gave its conversation: the
+	// one set with /rename, else the title Claude Code generates. Read from
+	// the transcript by the Stop hook every turn. A name the operator gives
+	// in an app lives in the DisplayNameAnnotation and wins over it.
+	// +optional
+	ConversationName string `json:"conversationName,omitempty"`
 	// Activity is the tail of the agent's most recent turn, refreshed by
 	// the Stop hook on every turn end — the always-actual line a fleet
 	// screen shows. Title is intent; Activity is now.

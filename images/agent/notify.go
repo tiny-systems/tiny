@@ -98,7 +98,8 @@ func main() {
 		}
 		// A turn with nothing to say still ends the turn.
 		markTurn(turnIdle)
-		body = map[string]string{keyMessage: summarize(text), keyReason: "stop"}
+		body = map[string]string{keyMessage: summarize(text), keyReason: "stop",
+			"name": conversationName(hook.TranscriptPath)}
 	case "--busy":
 		// A prompt arrived: the agent is mid-turn until the next --stop.
 		// Prints nothing — UserPromptSubmit output would reach the model.
@@ -399,6 +400,60 @@ func summarize(last string) string {
 
 // lastTurnText is the final assistant text of a transcript, "" on any
 // failure.
+// conversationName is the name Claude Code gave the conversation: the
+// latest /rename (custom-title), else its own generated title (ai-title).
+// Claude Code rewrites both entries as the transcript grows, so the tail
+// usually holds them; a transcript without them in its tail is read whole.
+func conversationName(path string) string {
+	if path == "" {
+		return ""
+	}
+	f, err := os.Open(path) //nolint:gosec // the hook's own transcript
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	scan := func() (custom, ai string) {
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 1024*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := sc.Bytes()
+			if !bytes.Contains(line, []byte(`-title"`)) {
+				continue
+			}
+			var e struct {
+				Type        string `json:"type"`
+				CustomTitle string `json:"customTitle"`
+				AITitle     string `json:"aiTitle"`
+			}
+			if json.Unmarshal(line, &e) != nil {
+				continue
+			}
+			switch {
+			case e.Type == "custom-title" && strings.TrimSpace(e.CustomTitle) != "":
+				custom = e.CustomTitle
+			case e.Type == "ai-title" && strings.TrimSpace(e.AITitle) != "":
+				ai = e.AITitle
+			}
+		}
+		return custom, ai
+	}
+	pick := func(custom, ai string) string {
+		if custom != "" {
+			return strings.TrimSpace(custom)
+		}
+		return strings.TrimSpace(ai)
+	}
+	if st, err := f.Stat(); err == nil && st.Size() > 512*1024 {
+		_, _ = f.Seek(-512*1024, io.SeekEnd)
+		if n := pick(scan()); n != "" {
+			return n
+		}
+		_, _ = f.Seek(0, io.SeekStart)
+	}
+	return pick(scan())
+}
+
 func lastTurnText(path string) string {
 	const fallback = ""
 	if path == "" {

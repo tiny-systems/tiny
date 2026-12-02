@@ -325,6 +325,13 @@ spec:
                   the Stop hook on every turn end — the always-actual line a fleet
                   screen shows. Title is intent; Activity is now.
                 type: string
+              conversationName:
+                description: |-
+                  ConversationName is the name the agent gave its conversation: the
+                  one set with /rename, else the title Claude Code generates. Read from
+                  the transcript by the Stop hook every turn. A name the operator gives
+                  in an app lives in the DisplayNameAnnotation and wins over it.
+                type: string
               message:
                 description: Message says why, when a phase needs explaining.
                 type: string
