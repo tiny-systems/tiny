@@ -12,9 +12,11 @@ package runtimeinstall
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -122,12 +124,33 @@ func Apply(ctx context.Context, restCfg *rest.Config, namespace string) error {
 		}
 	}
 	mapper.Reset()
+	// Admission policies before the roles: a policy narrows a right the
+	// Role grants (tiny-session-sleep narrows deployments/scale), and a
+	// cluster that cannot take the policy must not get the bare right.
+	sortForApply(others)
 	for _, o := range others {
 		if err := apply(ctx, dyn, mapper, o, namespace); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func sortForApply(objs []*unstructured.Unstructured) {
+	slices.SortStableFunc(objs, func(a, b *unstructured.Unstructured) int {
+		return cmp.Compare(applyRank(a), applyRank(b))
+	})
+}
+
+func applyRank(o *unstructured.Unstructured) int {
+	switch o.GetKind() {
+	case "ValidatingAdmissionPolicy":
+		return 0
+	case "ValidatingAdmissionPolicyBinding":
+		return 1
+	default:
+		return 2
+	}
 }
 
 func apply(ctx context.Context, dyn dynamic.Interface, mapper meta.RESTMapper, obj *unstructured.Unstructured, namespace string) error {
