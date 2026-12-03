@@ -132,6 +132,9 @@ func orElse(s, d string) string {
 // else is the plain "waiting for you" note. It returns at once: Gemini
 // waits for its hooks.
 func geminiNotify(stdin io.Reader) map[string]string {
+	// Whatever Gemini is doing now, the previous prompt is over: its
+	// watcher must never answer whatever comes next.
+	stopWatcher()
 	var n geminiNotification
 	_ = json.NewDecoder(io.LimitReader(stdin, 1<<20)).Decode(&n)
 	if n.Type != "ToolPermission" {
@@ -159,7 +162,6 @@ func geminiNotify(stdin io.Reader) map[string]string {
 }
 
 func startWatcher(question string) {
-	stopWatcher()
 	exe, err := os.Executable()
 	if err != nil {
 		return
@@ -183,15 +185,26 @@ func stopWatcher() {
 	_ = os.Remove(permissionPID)
 }
 
-// promptOnScreen says whether Gemini's approval menu is showing. Which
-// prompt it is can't be read reliably: the menu's box is often taller
-// than the terminal and Gemini redraws it in place, so its command never
-// reaches the screen or the scrollback. A new prompt retires the previous
-// prompt's watcher instead (startWatcher), and a watcher stops once its
-// menu is gone.
-func promptOnScreen(screen string) bool {
-	flat := strings.Join(strings.Fields(screen), " ")
-	return strings.Contains(flat, answerAllowOnce) && strings.Contains(flat, "No, suggest changes")
+// promptOnScreen says whether Gemini's approval menu is showing.
+func promptOnScreen(screen string) bool { return menuPrint(screen) != "" }
+
+// menuPrint identifies the approval menu on screen: everything shown down
+// to its "Allow once" line, flattened, or "" when no menu shows. Gemini's
+// command is often scrolled off the top of a box taller than the terminal,
+// but what is left (the flagged arguments, the tool, the choices, and the
+// conversation above a short box) is the prompt's own and holds still
+// while Gemini waits.
+func menuPrint(screen string) string {
+	lines := strings.Split(screen, "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, answerAllowOnce) {
+			continue
+		}
+		if i+1 < len(lines) && strings.Contains(strings.Join(lines[i+1:], " "), "No, suggest changes") {
+			return strings.Join(strings.Fields(strings.Join(lines[:i+1], " ")), " ")
+		}
+	}
+	return ""
 }
 
 // keysFor is what an answer types into the menu. Any other answer (the
@@ -208,8 +221,11 @@ func keysFor(answer string) (string, bool) {
 }
 
 // watchPermission waits for the card's answer and types it into the
-// prompt. It gives up once the prompt is gone (answered in the terminal,
-// or Gemini moved on), so a late answer never lands anywhere else.
+// prompt the card was raised for, and only that one: it takes the menu's
+// print when it first shows, and types only while the very same menu is
+// on screen. Any change (answered in the terminal, Gemini moved on, a
+// different prompt) ends the watch without typing, so an answer never
+// lands on a prompt it wasn't given for.
 func watchPermission(question string) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -220,23 +236,34 @@ func watchPermission(question string) {
 		out, _ := exec.Command(tmux, "capture-pane", "-p", "-t", "main").Output()
 		return string(out)
 	}
+	// A redraw caught halfway reads as a change; look twice before
+	// believing one.
+	same := func(want string) bool {
+		if menuPrint(capture()) == want {
+			return true
+		}
+		time.Sleep(300 * time.Millisecond)
+		return menuPrint(capture()) == want
+	}
 	c := &http.Client{Timeout: 5 * time.Second}
-	gone := 0
-	for range 24 * 60 * 30 { // a day at 2s
+	seen := ""
+	for i := range 24 * 60 * 30 { // a day at 2s
 		time.Sleep(2 * time.Second)
-		if !promptOnScreen(capture()) {
-			// The menu redraws; one miss isn't the end of it.
-			if gone++; gone >= 2 {
+		if seen == "" {
+			// The hook fires as the menu opens; give it a few seconds.
+			if seen = menuPrint(capture()); seen == "" && i >= 5 {
 				return
 			}
 			continue
 		}
-		gone = 0
+		if !same(seen) {
+			return
+		}
 		answer, ok := fetchAnswer(c, question)
 		if !ok {
 			continue
 		}
-		if keys, ok := keysFor(answer); ok {
+		if keys, ok := keysFor(answer); ok && same(seen) {
 			_ = exec.Command(tmux, "send-keys", "-t", "main", keys).Run()
 		}
 		_ = os.Remove(permissionPID)

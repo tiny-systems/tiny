@@ -28,6 +28,21 @@ func TestPromptOnScreen(t *testing.T) {
 	}
 }
 
+// The menu's print tells one prompt from another, even with the command
+// scrolled off, and ignores what is drawn below the choices.
+func TestMenuPrint(t *testing.T) {
+	other := strings.Replace(geminiMenu, "• /dev/null", "• /etc/passwd", 1)
+	if menuPrint(geminiMenu) == menuPrint(other) {
+		t.Fatal("two prompts with different flagged arguments share a print")
+	}
+	if menuPrint(geminiMenu) != menuPrint(geminiMenu+"\n ⠇ spinner below") {
+		t.Fatal("lines below the choices changed the print")
+	}
+	if menuPrint("● 1. Allow once") != "" {
+		t.Fatal("no menu without its second choice")
+	}
+}
+
 func TestPermissionText(t *testing.T) {
 	var n geminiNotification
 	n.Type = "ToolPermission"
