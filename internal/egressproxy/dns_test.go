@@ -44,13 +44,22 @@ func splitLabels(name string) []string {
 func fakeUpstream(t *testing.T) (addr string, hits *atomic.Int32) {
 	t.Helper()
 	hits = &atomic.Int32{}
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := net.Listen("tcp", pc.LocalAddr().String())
-	if err != nil {
-		t.Fatal(err)
+	// UDP and TCP on one port number: a free UDP port's TCP twin can be
+	// taken by something else, so try again with another.
+	var pc net.PacketConn
+	var l net.Listener
+	for try := 0; ; try++ {
+		var err error
+		if pc, err = net.ListenPacket("udp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		if l, err = net.Listen("tcp", pc.LocalAddr().String()); err == nil {
+			break
+		}
+		_ = pc.Close()
+		if try == 20 {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(func() { _ = pc.Close(); _ = l.Close() })
 	go func() {
