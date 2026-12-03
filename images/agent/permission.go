@@ -12,6 +12,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -54,10 +55,11 @@ type geminiNotification struct {
 func permissionText(n geminiNotification) string {
 	d := n.Details
 	switch d.Type {
-	case "exec":
-		cmd := strings.TrimSpace(d.Command)
-		if r := []rune(cmd); len(r) > 600 {
-			cmd = string(r[:600]) + "…"
+	case kindExec:
+		cmd := visible(strings.TrimSpace(d.Command))
+		if tooLong(d.Command) {
+			return "Gemini asks before running a command too long to show here, because parts of it came from text " +
+				"it doesn't trust. Read it in the Assistant tab before allowing it there; from here you can only decline."
 		}
 		return "Gemini asks before running this command, because parts of it came from text " +
 			"it doesn't trust (a web page or a command's output):\n\n" + cmd
@@ -67,6 +69,50 @@ func permissionText(n geminiNotification) string {
 		return "Gemini asks before using " + orElse(d.Tool, d.Title) + "."
 	}
 	return "Gemini asks before " + orElse(d.Title, "going on") + "."
+}
+
+// kindExec is Gemini's name for a shell command prompt.
+const kindExec = "exec"
+
+// maxShown is the longest command a card shows. A longer one is never
+// offered for approval from the card: an approval must cover everything
+// it approves, so a cut-off command could hide its worst part.
+const maxShown = 8000
+
+func tooLong(cmd string) bool { return len([]rune(strings.TrimSpace(cmd))) > maxShown }
+
+// visible makes control characters show (as \x1b and so on), so nothing in
+// a command can hide, move or recolour the text around it. Line breaks
+// and tabs stay: commands span lines.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case hidden(r):
+			fmt.Fprintf(&b, "\\x%02x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// hidden reports characters that act instead of showing: C0 and C1
+// controls, line and paragraph separators, and bidirectional overrides.
+func hidden(r rune) bool {
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
+		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
+}
+
+// permissionOptions are the choices a card offers: no Allow once for a
+// command the card can't show whole.
+func permissionOptions(n geminiNotification) []string {
+	if n.Details.Type == kindExec && tooLong(n.Details.Command) {
+		return []string{answerDecline}
+	}
+	return []string{answerAllowOnce, answerDecline}
 }
 
 func orElse(s, d string) string {
@@ -89,7 +135,7 @@ func geminiNotify(stdin io.Reader) map[string]string {
 	body, _ := json.Marshal(map[string]any{
 		keyReason:  "permission",
 		keyMessage: permissionText(n),
-		"options":  []string{answerAllowOnce, answerDecline},
+		"options":  permissionOptions(n),
 	})
 	c := &http.Client{Timeout: 5 * time.Second}
 	resp, err := c.Post(sidecar+"/attention", "application/json", bytes.NewReader(body))
