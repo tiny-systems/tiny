@@ -1,8 +1,17 @@
 package sessions
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"strings"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/tiny-systems/tiny/internal/addons"
 	"github.com/tiny-systems/tiny/internal/egressproxy"
 	"github.com/tiny-systems/tiny/internal/settings"
 	"github.com/tiny-systems/tiny/internal/workload"
@@ -64,10 +73,86 @@ func (s *Store) allowAgentHosts(ctx context.Context, agent string, allow bool) e
 		}
 		return &MissingHostsError{Hosts: missing, For: "a " + agent + " session"}
 	}
+	since := metav1.Now()
 	for _, h := range missing {
 		if _, err := s.AllowHost(ctx, h); err != nil {
 			return err
 		}
 	}
-	return nil
+	// The proxy sees the edit only when the ConfigMap's file changes in its
+	// pod, up to a minute later. An agent started before that is refused
+	// at its own sign-in and does not try again.
+	return s.waitForAllowListReload(ctx, since, allowListReloadWait)
 }
+
+// allowListReloadWait bounds the wait for the proxy to pick up an edit:
+// the kubelet's ConfigMap sync plus the proxy's own re-read.
+var allowListReloadWait = 2 * time.Minute
+
+// ErrAllowListNotReloaded means the hosts were added but the proxy had
+// not picked them up in time.
+var ErrAllowListNotReloaded = errors.New("the sites were allowed, but the egress proxy has not picked them up yet: start the session again in a minute")
+
+// waitForAllowListReload waits until every running proxy pod logs a
+// reload after since.
+func (s *Store) waitForAllowListReload(ctx context.Context, since metav1.Time, limit time.Duration) error {
+	if s.Kube.RESTConfig == nil {
+		return nil // a fake client in tests: nothing to wait for
+	}
+	cs, err := kubernetes.NewForConfig(s.Kube.RESTConfig)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(limit)
+	for {
+		if done, err := proxiesReloaded(ctx, cs, s.Kube.Namespace, since); err != nil || done {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return ErrAllowListNotReloaded
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+func proxiesReloaded(ctx context.Context, cs kubernetes.Interface, ns string, since metav1.Time) (bool, error) {
+	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app=" + addons.ProxyName})
+	if err != nil {
+		return false, err
+	}
+	running := 0
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.Status.Phase != corev1.PodRunning {
+			continue
+		}
+		running++
+		if !reloadedSince(ctx, cs, ns, p.Name, since) {
+			return false, nil
+		}
+	}
+	return running > 0, nil
+}
+
+func reloadedSince(ctx context.Context, cs kubernetes.Interface, ns, pod string, since metav1.Time) bool {
+	stream, err := cs.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{SinceTime: &since}).Stream(ctx)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = stream.Close() }()
+	sc := bufio.NewScanner(stream)
+	for sc.Scan() {
+		if strings.Contains(sc.Text(), reloadedLine) {
+			return true
+		}
+	}
+	return false
+}
+
+// reloadedLine is what the proxy logs when it takes up an edited list
+// (egressproxy.WatchRules).
+const reloadedLine = "egress allow-list reloaded"

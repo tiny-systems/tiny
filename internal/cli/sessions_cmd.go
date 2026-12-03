@@ -269,13 +269,13 @@ func offerAgentHosts(ctx context.Context, store *sessions.Store, agent string) (
 	for _, h := range missing {
 		fmt.Printf("      %s\n", h)
 	}
-	if flagYes {
-		return true, nil
+	if !flagYes {
+		fmt.Print("  Allow them for every session in this namespace? [y/N] ")
+		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if !confirmed(answer) {
+			return false, fmt.Errorf("not started: allow %s first (tiny egress allow <host>)", strings.Join(missing, ", "))
+		}
 	}
-	fmt.Print("  Allow them for every session in this namespace? [y/N] ")
-	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	if !confirmed(answer) {
-		return false, fmt.Errorf("not started: allow %s first (tiny egress allow <host>)", strings.Join(missing, ", "))
-	}
+	fmt.Println("  ◌ allowing them; the proxy picks the list up within a minute or so")
 	return true, nil
 }

@@ -256,6 +256,7 @@ func WatchRules(path string, p *Proxy, every time.Duration) {
 		}
 		last = string(b)
 		p.SetRules(NewRules(strings.Split(string(b), "\n")))
+		// sessions.reloadedLine waits for this line: keep the words.
 		log.Printf("egress allow-list reloaded from %s", path)
 	}
 }
