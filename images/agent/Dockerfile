@@ -44,8 +44,8 @@ RUN apk add --no-cache curl ca-certificates \
 # tiny-notify: attention hook without a curl dependency.
 FROM golang:1.26-alpine AS notify
 WORKDIR /src
-COPY notify.go sleep.go ./
-RUN CGO_ENABLED=0 go build -ldflags='-s -w' -o /tiny-notify notify.go sleep.go
+COPY notify.go sleep.go permission.go ./
+RUN CGO_ENABLED=0 go build -ldflags='-s -w' -o /tiny-notify notify.go sleep.go permission.go
 
 FROM node:22-slim
 
