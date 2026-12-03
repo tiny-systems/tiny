@@ -115,6 +115,10 @@ func SetDefaultImageTag(version string) {
 	}
 }
 
+// InitImage is the session pod's init container: it prepares the
+// workspace before the agent starts.
+const InitImage = "busybox:1.36"
+
 // DefaultAgentImage is the agent image a session gets when nothing
 // overrides it.
 func DefaultAgentImage() string { return defaultAgentRepo + ":" + DefaultImageTag }
@@ -286,7 +290,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 	// agent/sidecar/init images were chosen with their registries and pull
 	// policies in mind (a local :dev image sent through the cache would ask
 	// Docker Hub for a repository that exists on one laptop).
-	initImage := "busybox:1.36"
+	initImage := InitImage
 	registryEnv := ""
 	proxyEnv := ""
 	proxyIP := ""
