@@ -102,3 +102,14 @@ func TestUsage(t *testing.T) {
 		t.Errorf("codex usage: %+v", u)
 	}
 }
+
+// What tiny tells an agent started without a task is not the person's
+// message: the chat showed it as theirs.
+func TestBlankTaskPromptIsNotShown(t *testing.T) {
+	var l Log
+	l.add(Entry{Kind: KindYou, Text: "No task was given. Call set_title with 'waiting for instructions' now, then wait for the human here."})
+	l.add(Entry{Kind: KindYou, Text: "Fix the login page"})
+	if len(l.Entries) != 1 || l.Entries[0].Text != "Fix the login page" {
+		t.Fatalf("entries %+v", l.Entries)
+	}
+}

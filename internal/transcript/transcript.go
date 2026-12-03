@@ -147,7 +147,15 @@ func hidden(name string) bool {
 	return false
 }
 
+// blankTaskPrompt starts what the entrypoint tells an agent that was
+// given no task. It's tiny talking to the agent, not the person: never
+// shown as their message.
+const blankTaskPrompt = "No task was given. Call set_title with 'waiting for instructions'"
+
 func (l *Log) add(e Entry) {
+	if e.Kind == KindYou && strings.HasPrefix(strings.TrimSpace(e.Text), blankTaskPrompt) {
+		return
+	}
 	if l.byID == nil {
 		l.byID = map[string]int{}
 	}

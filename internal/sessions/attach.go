@@ -24,6 +24,21 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 )
 
+// attachScript joins the agent's tmux, waiting for it first: a pod is
+// Running a little before its entrypoint has started tmux (longer the
+// first time, while the payload is copied in), and attaching then failed
+// with "no sessions". The injected payload's tmux goes first: exec'd
+// processes get the image's default PATH, not the entrypoint's.
+const attachScript = `tm() { [ -x /tiny/bin/tmux ] && echo /tiny/bin/tmux || echo tmux; }
+i=0
+until "$(tm)" has-session -t main 2>/dev/null; do
+  [ $i = 0 ] && printf 'starting the assistant…\r\n'
+  i=$((i+1))
+  [ $i -gt 360 ] && { printf 'the assistant did not start in 3 minutes\r\n'; exit 1; }
+  sleep 0.5
+done
+exec "$(tm)" -u attach -t main`
+
 // Attach connects this terminal to the session's tmux. Blocks until detach.
 func (s *Store) Attach(ctx context.Context, session, pod string) error {
 	cfg := s.Kube.RESTConfig
@@ -36,11 +51,8 @@ func (s *Store) Attach(ctx context.Context, session, pod string) error {
 		SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
 			Container: agentContainer,
-			// The injected payload's tmux first: exec'd processes get the
-			// image's default PATH, not the entrypoint's.
-			Command: []string{"sh", "-c",
-				`exec "$([ -x /tiny/bin/tmux ] && echo /tiny/bin/tmux || echo tmux)" -u attach -t main`},
-			Stdin: true, Stdout: true, Stderr: false, TTY: true,
+			Command:   []string{"sh", "-c", attachScript},
+			Stdin:     true, Stdout: true, Stderr: false, TTY: true,
 		}, scheme.ParameterCodec)
 	exec, err := remotecommand.NewSPDYExecutor(cfg, "POST", req.URL())
 	if err != nil {
@@ -119,8 +131,7 @@ func streamTTY(ctx context.Context, exec remotecommand.Executor, stdin io.Reader
 
 // tmuxExecutor prepares an exec into the agent container's tmux.
 func (s *Store) tmuxExecutor(pod string) (remotecommand.Executor, error) {
-	return s.ttyExecutor(pod, agentContainer, []string{"sh", "-c",
-		`exec "$([ -x /tiny/bin/tmux ] && echo /tiny/bin/tmux || echo tmux)" -u attach -t main`})
+	return s.ttyExecutor(pod, agentContainer, []string{"sh", "-c", attachScript})
 }
 
 // ttyExecutor prepares an interactive exec with a terminal.
