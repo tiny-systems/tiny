@@ -65,11 +65,7 @@ func main() {
 		}
 	case "--permission":
 		if len(os.Args) > 2 {
-			key := ""
-			if len(os.Args) > 3 {
-				key = os.Args[3]
-			}
-			watchPermission(os.Args[2], key)
+			watchPermission(os.Args[2])
 		}
 		return
 	case "--statusline":
@@ -639,7 +635,7 @@ func promptReady(tmux string) bool {
 		return false
 	}
 	screen := string(out)
-	if menu, _ := promptOnScreen(screen, ""); menu {
+	if promptOnScreen(screen) {
 		return false // Gemini's approval menu: typing would answer it
 	}
 	return strings.Contains(screen, "bypass permissions") ||

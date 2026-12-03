@@ -154,27 +154,17 @@ func geminiNotify(stdin io.Reader) map[string]string {
 	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) != nil || out.QuestionID == "" {
 		return nil
 	}
-	startWatcher(out.QuestionID, permissionKey(n))
+	startWatcher(out.QuestionID)
 	return nil
 }
 
-// permissionKey is a piece of the prompt the watcher looks for on screen,
-// so it never answers a different prompt.
-func permissionKey(n geminiNotification) string {
-	k := strings.Join(strings.Fields(orElse(n.Details.Command, orElse(n.Details.FileName, n.Details.Title))), " ")
-	if r := []rune(k); len(r) > 24 {
-		k = string(r[:24])
-	}
-	return k
-}
-
-func startWatcher(question, key string) {
+func startWatcher(question string) {
 	stopWatcher()
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
-	cmd := exec.Command(exe, "--permission", question, key)
+	cmd := exec.Command(exe, "--permission", question)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Start() == nil {
 		_ = os.WriteFile(permissionPID, []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
@@ -193,15 +183,15 @@ func stopWatcher() {
 	_ = os.Remove(permissionPID)
 }
 
-// promptOnScreen says whether Gemini's approval menu is showing, and
-// whether it is the one about key.
-func promptOnScreen(screen, key string) (menu, ours bool) {
+// promptOnScreen says whether Gemini's approval menu is showing. Which
+// prompt it is can't be read reliably: the menu's box is often taller
+// than the terminal and Gemini redraws it in place, so its command never
+// reaches the screen or the scrollback. A new prompt retires the previous
+// prompt's watcher instead (startWatcher), and a watcher stops once its
+// menu is gone.
+func promptOnScreen(screen string) bool {
 	flat := strings.Join(strings.Fields(screen), " ")
-	menu = strings.Contains(flat, answerAllowOnce) && strings.Contains(flat, "No, suggest changes")
-	if !menu {
-		return false, false
-	}
-	return true, key == "" || strings.Contains(flat, key)
+	return strings.Contains(flat, answerAllowOnce) && strings.Contains(flat, "No, suggest changes")
 }
 
 // keysFor is what an answer types into the menu. Any other answer (the
@@ -220,13 +210,13 @@ func keysFor(answer string) (string, bool) {
 // watchPermission waits for the card's answer and types it into the
 // prompt. It gives up once the prompt is gone (answered in the terminal,
 // or Gemini moved on), so a late answer never lands anywhere else.
-func watchPermission(question, key string) {
+func watchPermission(question string) {
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
 	tmux := filepath.Join(filepath.Dir(exe), "tmux")
-	screen := func() string {
+	capture := func() string {
 		out, _ := exec.Command(tmux, "capture-pane", "-p", "-t", "main").Output()
 		return string(out)
 	}
@@ -234,9 +224,9 @@ func watchPermission(question, key string) {
 	gone := 0
 	for range 24 * 60 * 30 { // a day at 2s
 		time.Sleep(2 * time.Second)
-		if _, ours := promptOnScreen(screen(), key); !ours {
+		if !promptOnScreen(capture()) {
 			// The menu redraws; one miss isn't the end of it.
-			if gone++; gone >= 3 {
+			if gone++; gone >= 2 {
 				return
 			}
 			continue

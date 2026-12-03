@@ -16,18 +16,19 @@ const geminiMenu = `│ ? Shell cat /workspace/.gemini/state.json; grep -rn "mod
 ╰──────────────────────────────────────────────────────────────────────────────╯`
 
 func TestPromptOnScreen(t *testing.T) {
-	if menu, ours := promptOnScreen(geminiMenu, "cat /workspace/.gemini/s"); !menu || !ours {
-		t.Fatalf("menu=%v ours=%v, want both", menu, ours)
+	if !promptOnScreen(geminiMenu) {
+		t.Fatal("the menu wasn't seen")
 	}
-	if menu, ours := promptOnScreen(geminiMenu, "npm install left-pad"); !menu || ours {
-		t.Fatalf("another prompt's key: menu=%v ours=%v, want menu only", menu, ours)
+	// The box taller than the terminal: only its foot is on screen.
+	if !promptOnScreen(geminiMenu[strings.Index(geminiMenu, "│ Allow execution"):]) {
+		t.Fatal("the menu's foot wasn't seen")
 	}
-	if menu, _ := promptOnScreen(" *   Type your message or @path/to/file\n YOLO Ctrl+Y", ""); menu {
+	if promptOnScreen(" *   Type your message or @path/to/file\n YOLO Ctrl+Y") {
 		t.Fatal("the idle prompt is not a menu")
 	}
 }
 
-func TestPermissionTextAndKey(t *testing.T) {
+func TestPermissionText(t *testing.T) {
 	var n geminiNotification
 	n.Type = "ToolPermission"
 	n.Details.Type = "exec"
@@ -35,9 +36,6 @@ func TestPermissionTextAndKey(t *testing.T) {
 	got := permissionText(n)
 	if !strings.Contains(got, "cat   /workspace/.gemini/state.json") || !strings.Contains(got, "doesn't trust") {
 		t.Fatalf("text: %q", got)
-	}
-	if k := permissionKey(n); k != "cat /workspace/.gemini/s" {
-		t.Fatalf("key: %q", k)
 	}
 	n.Details = struct {
 		Type     string `json:"type"`
