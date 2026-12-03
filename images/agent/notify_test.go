@@ -27,6 +27,7 @@ func TestPromptReady(t *testing.T) {
 		{"claude interactive", "❯\n  ⏵⏵ bypass permissions on (shift+tab to cycle)", true},
 		{"mid turn", "● Working…\n  esc to interrupt", true},
 		{"empty", "", false},
+		{"gemini 0.71, text in its box", " *  greeting - just wait.\n YOLO Ctrl+Y   1 GEMINI.md file", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,5 +299,28 @@ func TestTurnFile(t *testing.T) {
 	markTurn(turnIdle)
 	if readTurn() != turnIdle {
 		t.Fatal("idle not kept")
+	}
+}
+
+// A message waits for Gemini's input box to be empty, clearing what's left
+// in it first (Escape twice), so it is never glued to an old prompt.
+func TestEmptyInputClearsGeminisBox(t *testing.T) {
+	t.Setenv("TINY_AGENT", "gemini")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tmux")
+	// The box holds old text until two Escapes arrive.
+	script := "#!/bin/sh\nf=" + dir + "/esc\ncase \"$1\" in\n" +
+		"send-keys) [ \"$4\" = Escape ] && echo x >> $f ;;\n" +
+		"capture-pane) if [ \"$(wc -l < $f 2>/dev/null || echo 0)\" -ge 2 ]; " +
+		"then echo ' *   Type your message'; else echo ' *  old prompt'; fi ;;\nesac\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !emptyInput(path) {
+		t.Fatal("the box wasn't cleared")
+	}
+	t.Setenv("TINY_AGENT", "claude")
+	if !emptyInput(fakeTmux(t, "❯ half-typed")) {
+		t.Fatal("Claude's box is left alone and not waited on")
 	}
 }

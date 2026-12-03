@@ -642,8 +642,34 @@ func promptReady(tmux string) bool {
 		strings.Contains(screen, "esc to interrupt") ||
 		strings.Contains(screen, "to interrupt") ||
 		strings.Contains(screen, "Type your message") || // gemini, idle
-		strings.Contains(screen, "YOLO mode") // gemini's footer
+		strings.Contains(screen, "YOLO mode") || // gemini's footer, before 0.71
+		strings.Contains(screen, "YOLO Ctrl+Y") // and since
 }
+
+// emptyInput makes sure a message typed in won't be glued to text already
+// in the agent's input box: an old prompt brought back with ↑ held up a
+// message for good, and would have been sent along with it. Gemini clears
+// its box with Escape twice; other agents' boxes are left as they are.
+func emptyInput(tmux string) bool {
+	if os.Getenv("TINY_AGENT") != "gemini" {
+		return true
+	}
+	screen := func() string {
+		out, _ := exec.Command(tmux, "capture-pane", "-p", "-t", "main").Output()
+		return string(out)
+	}
+	if geminiInputEmpty(screen()) {
+		return true
+	}
+	for range 2 {
+		_ = exec.Command(tmux, "send-keys", "-t", "main", "Escape").Run()
+		time.Sleep(300 * time.Millisecond)
+	}
+	return geminiInputEmpty(screen())
+}
+
+// geminiInputEmpty: Gemini shows its placeholder only in an empty box.
+func geminiInputEmpty(screen string) bool { return strings.Contains(screen, "Type your message") }
 
 // inboxMessage is one spec.inbox entry.
 type inboxMessage struct {
@@ -762,6 +788,9 @@ func deliverInbox() {
 		}
 	}
 	for _, msg := range msgs {
+		if !emptyInput(tmux) {
+			return // text left in the agent's input box; try next tick
+		}
 		if msg.Queued {
 			_ = os.WriteFile(queueSentPath, nil, 0o644)
 		}
