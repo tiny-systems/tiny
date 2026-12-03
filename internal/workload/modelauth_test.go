@@ -160,3 +160,42 @@ func TestModelAuthLeavesOtherAgentsAlone(t *testing.T) {
 		}
 	}
 }
+
+// A Gemini session behind the gateway holds a placeholder key, no Google
+// login, and sends its calls to the proxy's /gemini route.
+func TestGeminiGatewayGivesOnlyAPlaceholder(t *testing.T) {
+	spec, err := buildWith(t, AgentGemini, map[string]string{"egressProxy": "true", settings.KeyGeminiGateway: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := spec.Containers[0]
+	if v, _ := envOf(agent, envGeminiBaseURL); v != "http://10.96.0.77:8080/gemini" {
+		t.Fatalf("GOOGLE_GEMINI_BASE_URL = %q", v)
+	}
+	if v, _ := envOf(agent, envGeminiKey); v != placeholderGeminiKey {
+		t.Fatalf("GEMINI_API_KEY = %q, want the placeholder", v)
+	}
+	if v, ok := envOf(agent, envGeminiOAuth); !ok || v != "" {
+		t.Fatalf("TINY_GEMINI_OAUTH_JSON = %q (set=%v), want blanked", v, ok)
+	}
+
+	// Off, or for another agent: untouched.
+	spec, err = buildWith(t, AgentGemini, map[string]string{"egressProxy": "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := envOf(spec.Containers[0], envGeminiBaseURL); ok {
+		t.Fatal("no Gemini gateway, yet a base URL")
+	}
+	spec, err = buildWith(t, AgentCodex, map[string]string{"egressProxy": "true", settings.KeyGeminiGateway: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := envOf(spec.Containers[0], envGeminiBaseURL); ok {
+		t.Fatal("a Codex session was pointed at the Gemini gateway")
+	}
+	// Without the proxy there is nothing to point at.
+	if _, err := buildWith(t, AgentGemini, map[string]string{settings.KeyGeminiGateway: "true"}); err == nil {
+		t.Fatal("Gemini gateway without the proxy should refuse")
+	}
+}

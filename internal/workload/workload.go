@@ -735,10 +735,46 @@ const (
 // sessionModelAuth applies modelAuth to Claude sessions whose namespace
 // settings could be read; command and codex sessions are left alone.
 func sessionModelAuth(pod *corev1.PodSpec, s *agentsv1.Session, command bool, cfg settings.Settings, cfgErr error, proxyIP string) error {
-	if command || cfgErr != nil || !runsClaude(s) {
+	if command || cfgErr != nil {
+		return nil
+	}
+	if s.Spec.Agent == AgentGemini {
+		return geminiGatewayAuth(pod, cfg, proxyIP)
+	}
+	if !runsClaude(s) {
 		return nil
 	}
 	return modelAuth(pod, cfg, proxyIP)
+}
+
+// Behind the gateway a Gemini session holds this instead of the key, and
+// sends its calls to the proxy, which attaches the real one.
+const (
+	placeholderGeminiKey = "tiny-gateway-placeholder"
+	envGeminiKey         = "GEMINI_API_KEY"
+	envGeminiBaseURL     = "GOOGLE_GEMINI_BASE_URL"
+	envGeminiOAuth       = "TINY_GEMINI_OAUTH_JSON"
+	geminiGatewayPath    = "/gemini" // egressproxy.GeminiPrefix
+)
+
+// geminiGatewayAuth points a Gemini session at the gateway when the
+// namespace keeps its Gemini key there.
+func geminiGatewayAuth(pod *corev1.PodSpec, cfg settings.Settings, proxyIP string) error {
+	if !cfg.GeminiGateway {
+		return nil
+	}
+	if !cfg.EgressProxy || proxyIP == "" {
+		return fmt.Errorf("the Gemini key is kept in the egress proxy, which is off or has no address: turn the proxy on (tiny egress), or store the key again with tiny setup")
+	}
+	agent := &pod.Containers[0]
+	env := slices.DeleteFunc(agent.Env, func(e corev1.EnvVar) bool {
+		return e.Name == envGeminiKey || e.Name == envGeminiBaseURL || e.Name == envGeminiOAuth
+	})
+	agent.Env = append(env,
+		corev1.EnvVar{Name: envGeminiOAuth, Value: ""},
+		corev1.EnvVar{Name: envGeminiKey, Value: placeholderGeminiKey},
+		corev1.EnvVar{Name: envGeminiBaseURL, Value: fmt.Sprintf("http://%s:%d%s", proxyIP, gatewayPort, geminiGatewayPath)})
+	return nil
 }
 
 // agentCredentials are the names each agent signs in with, as tiny-agent-env

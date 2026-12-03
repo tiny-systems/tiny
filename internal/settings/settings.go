@@ -57,6 +57,10 @@ type Settings struct {
 	// token) or GatewayAPIKey, so agents send a placeholder of the same
 	// kind. Empty is off. Needs EgressProxy.
 	ModelGateway string
+	// GeminiGateway keeps the Gemini API key out of agent pods the same
+	// way: the proxy holds it and Gemini sessions send a placeholder.
+	// Needs EgressProxy.
+	GeminiGateway bool
 	// Federation, when its rule and organization are set, signs agents in
 	// to the Claude API with Anthropic Workload Identity Federation: the
 	// pod's projected service-account token is exchanged for a short-lived
@@ -95,6 +99,7 @@ func (f Federation) On() bool { return f.RuleID != "" && f.OrganizationID != "" 
 // Keys the switchboard stores the gateway and federation under.
 const (
 	KeyModelGateway             = "modelGateway"
+	KeyGeminiGateway            = "geminiGateway"
 	KeyFederationRule           = "federationRule"
 	KeyFederationOrganization   = "federationOrganization"
 	KeyFederationServiceAccount = "federationServiceAccount"
@@ -114,15 +119,16 @@ func Load(ctx context.Context, c client.Client, namespace string) (Settings, err
 		return Settings{}, err
 	}
 	return Settings{
-		Zot:          cm.Data["zot"] == on,
-		ZotNodeTrust: cm.Data["zotNodeTrust"] == on,
-		Minio:        cm.Data["minio"] == on,
-		Egress:       cm.Data["egress"] == on,
-		FenceWait:    cm.Data["fenceWait"] == on,
-		EgressProxy:  cm.Data["egressProxy"] == on,
-		RunnerRepo:   cm.Data["runnerRepo"],
-		RuntimeClass: cm.Data[KeyRuntimeClass],
-		ModelGateway: modelGateway(cm.Data[KeyModelGateway]),
+		Zot:           cm.Data["zot"] == on,
+		ZotNodeTrust:  cm.Data["zotNodeTrust"] == on,
+		Minio:         cm.Data["minio"] == on,
+		Egress:        cm.Data["egress"] == on,
+		FenceWait:     cm.Data["fenceWait"] == on,
+		EgressProxy:   cm.Data["egressProxy"] == on,
+		RunnerRepo:    cm.Data["runnerRepo"],
+		RuntimeClass:  cm.Data[KeyRuntimeClass],
+		ModelGateway:  modelGateway(cm.Data[KeyModelGateway]),
+		GeminiGateway: cm.Data[KeyGeminiGateway] == on,
 		Federation: Federation{
 			RuleID:           cm.Data[KeyFederationRule],
 			OrganizationID:   cm.Data[KeyFederationOrganization],

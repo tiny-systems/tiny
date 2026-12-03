@@ -278,6 +278,7 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				store.ClearAttention(ctx, name)
+				store.ClearPermissions(ctx, name)
 			}()
 			return m, m.attach(row)
 		}

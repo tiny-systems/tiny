@@ -261,7 +261,7 @@ if [ "$AGENT" = "gemini" ]; then
   "hooks": {
     "Notification": [
       { "hooks": [ { "type": "command",
-          "command": "$TINY_HOME/bin/tiny-notify 'The agent is waiting for your input.'" } ] }
+          "command": "$TINY_HOME/bin/tiny-notify --gemini" } ] }
     ],
     "AfterAgent": [
       { "hooks": [ { "type": "command",

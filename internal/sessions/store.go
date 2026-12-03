@@ -392,7 +392,9 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	// replaced, MCP client gave up) — an answer delivered only through it
 	// can vanish silently. The inbox is the durable second copy: the agent
 	// reads it in its prompt even when nothing was left listening.
-	if session := q.Spec.Session.Name; session != "" {
+	// A permission card's answer is typed into the agent's own prompt by
+	// its watcher; a copy in the inbox would arrive later as a message.
+	if session := q.Spec.Session.Name; session != "" && q.Spec.Reason != reasonPermission {
 		msg := fmt.Sprintf("Answer to your question %q (%s): %s",
 			q.Name, firstLine(q.Spec.Text), answer)
 		if q.Status.Result != "" && q.Status.Result != answer {
@@ -483,6 +485,11 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	}
 	if o.EnvSecret != "" {
 		se.Annotations = map[string]string{"tinysystems.io/env-secret": o.EnvSecret}
+	}
+	if se.Spec.Agent == workload.AgentGemini {
+		if err := s.keepGeminiKeyOut(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if se.Spec.Agent != commandAgent {
 		if err := s.allowAgentHosts(ctx, se.Spec.Agent, o.AllowHosts); err != nil {
@@ -748,7 +755,8 @@ func orDefault(v, d string) string {
 // ClearAttention resolves a session's open attention cards — the hook-driven
 // "waiting for your input" kind. Attaching IS the acknowledgement: the human
 // is looking now. Tool questions (ask_human and gated actions) are real
-// blockers and are never touched here.
+// blockers and are never touched here, nor are permission prompts: opening
+// a helper doesn't answer one (ClearPermissions does, on attach).
 func (s *Store) ClearAttention(ctx context.Context, session string) {
 	list := &agentsv1.QuestionList{}
 	if err := s.Kube.Client.List(ctx, list, client.InNamespace(s.Kube.Namespace)); err != nil {
@@ -764,6 +772,28 @@ func (s *Store) ClearAttention(ctx context.Context, session string) {
 		_ = s.Kube.Client.Status().Update(ctx, q)
 	}
 }
+
+// ClearPermissions resolves a session's open permission cards when the
+// human attaches to its terminal: they answer the agent's prompt there,
+// and its watcher stops once the prompt is gone.
+func (s *Store) ClearPermissions(ctx context.Context, session string) {
+	list := &agentsv1.QuestionList{}
+	if err := s.Kube.Client.List(ctx, list, client.InNamespace(s.Kube.Namespace)); err != nil {
+		return
+	}
+	for i := range list.Items {
+		q := &list.Items[i]
+		if q.Spec.Session.Name != session || q.Answered() || q.Spec.Reason != reasonPermission {
+			continue
+		}
+		q.Status.Answer = "answered in the terminal"
+		q.Status.AnsweredBy = "attach"
+		_ = s.Kube.Client.Status().Update(ctx, q)
+	}
+}
+
+// reasonPermission marks the agent's own approval prompt (tools.ReasonPermission).
+const reasonPermission = "permission"
 
 // settingsCM is the switchboard ConfigMap's well-known name; trueWord its
 // on-state.

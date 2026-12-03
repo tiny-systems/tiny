@@ -45,6 +45,11 @@ import (
 const (
 	ReasonTool         = "tool"
 	ReasonNotification = "notification"
+	// ReasonPermission is the agent's own approval prompt on its screen
+	// (Gemini CLI asks before some commands even in YOLO mode). It carries
+	// the agent's choices; the answer is typed back into its terminal by
+	// a watcher in the agent's container (tiny-notify --permission).
+	ReasonPermission = "permission"
 )
 
 // SessionLabel lets screens select a session's questions without parsing spec.
@@ -137,6 +142,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", withCallerIP(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.MCP() }, nil)))
 	mux.Handle("/attention", withCallerIP(http.HandlerFunc(s.handleAttention)))
+	mux.Handle("/answer", withCallerIP(http.HandlerFunc(s.handleAnswer)))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	return mux
 }
@@ -191,6 +197,8 @@ type attentionRequest struct {
 	// Self-reported cgroup sample, reason "usage" only.
 	CPU    string `json:"cpu,omitempty"`
 	Memory string `json:"memory,omitempty"`
+	// The agent's choices, reason "permission" only.
+	Options []string `json:"options,omitempty"`
 }
 
 // handleAttention records that a session is visibly waiting on a human. It
@@ -283,6 +291,23 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 		session.Kind = "unverified"
 	}
 
+	// The agent's own approval prompt: a question of its own with the
+	// agent's choices, never merged into the idle notification.
+	if in.Reason == ReasonPermission {
+		q, err := s.createQuestion(ctx, tinyv1.QuestionSpec{
+			Text:    in.Message,
+			Options: in.Options,
+			Session: session,
+			Reason:  ReasonPermission,
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]string{keyQuestionID: q.Name})
+		return
+	}
+
 	// Reuse the open notification for this session if one exists.
 	if session.Name != "" {
 		list := &tinyv1.QuestionList{}
@@ -292,7 +317,7 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 				if q.Spec.Reason == ReasonNotification && !q.Answered() {
 					q.Spec.Text = in.Message
 					if err := s.Client.Update(ctx, q); err == nil {
-						writeJSON(w, map[string]string{"questionId": q.Name, "deduped": ackTrue})
+						writeJSON(w, map[string]string{keyQuestionID: q.Name, "deduped": ackTrue})
 						return
 					}
 				}
@@ -309,7 +334,37 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]string{"questionId": q.Name})
+	writeJSON(w, map[string]string{keyQuestionID: q.Name})
+}
+
+// handleAnswer tells the agent's container whether a question it raised
+// has an answer: GET /answer?id=q-xxx. Read only, and only for the
+// caller's own session's questions, so one session can't read another's.
+func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		http.Error(w, "id is required", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	session := s.sessionFor(ctx)
+	if session.Name == "" {
+		session = s.sessionForIP(ctx, remoteIP(r))
+	}
+	q := &tinyv1.Question{}
+	if err := s.Client.Get(ctx, s.key(id), q); err != nil {
+		http.Error(w, "no such question", http.StatusNotFound)
+		return
+	}
+	if session.Name == "" || q.Spec.Session.Name != session.Name {
+		http.Error(w, "no such question", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]any{"answered": q.Answered(), "answer": q.Status.Answer})
 }
 
 // AnnounceRunning marks the sidecar's own session Running and records its
@@ -506,6 +561,9 @@ func remoteIP(r *http.Request) string {
 	}
 	return host
 }
+
+// keyQuestionID names the question an /attention post created.
+const keyQuestionID = "questionId"
 
 // ackTrue is the wire's little word for "yes, handled".
 const ackTrue = "true"

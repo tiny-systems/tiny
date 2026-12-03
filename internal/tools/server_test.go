@@ -239,3 +239,52 @@ func TestAttentionTracksTheTurn(t *testing.T) {
 		t.Fatalf("a stop without a name changed it to %q", st.ConversationName)
 	}
 }
+
+// The agent's own approval prompt becomes a question with its choices,
+// apart from the idle notification, and only its own session can read the
+// answer back.
+func TestPermissionQuestionAndAnswer(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	t.Setenv("TINY_SESSION_NAME", sessionName)
+
+	b, _ := json.Marshal(map[string]any{"message": "Gemini asks before running this command", "reason": ReasonPermission,
+		"options": []string{"Allow once", "Decline"}})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/attention", bytes.NewReader(b)))
+	var out map[string]string
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || out["questionId"] == "" {
+		t.Fatalf("attention: %d %s", w.Code, w.Body.String())
+	}
+	q := &tinyv1.Question{}
+	if err := s.Client.Get(context.Background(), s.key(out["questionId"]), q); err != nil {
+		t.Fatal(err)
+	}
+	if q.Spec.Reason != ReasonPermission || len(q.Spec.Options) != 2 || q.Spec.Session.Name != sessionName {
+		t.Fatalf("question: %+v", q.Spec)
+	}
+
+	answer := func() (int, map[string]any) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/answer?id="+q.Name, nil))
+		var got map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		return w.Code, got
+	}
+	if code, got := answer(); code != http.StatusOK || got["answered"] != false {
+		t.Fatalf("before: %d %v", code, got)
+	}
+	q.Status.Answer = "Allow once"
+	if err := s.Client.Update(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	if code, got := answer(); code != http.StatusOK || got["answered"] != true || got["answer"] != "Allow once" {
+		t.Fatalf("after: %d %v", code, got)
+	}
+
+	// Another session's sidecar can't read it.
+	t.Setenv("TINY_SESSION_NAME", "someone-else")
+	if code, _ := answer(); code != http.StatusNotFound {
+		t.Fatalf("another session read the answer: %d", code)
+	}
+}

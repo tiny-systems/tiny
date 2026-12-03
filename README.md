@@ -72,7 +72,7 @@ are here.
 
 | open | why |
 |---|---|
-| the model credential | by default it lives in the agent pod, because the real vendor CLI needs one. For Claude you can take it out: `tiny gateway on` keeps it in the egress proxy and gives pods a placeholder, and `tiny federation` (API billing) stores none at all. Either way a compromised session can still spend quota while it runs; it can't walk off with a long-lived key ([details](https://tinysystems.dev/docs/model-credentials/)) |
+| the model credential | by default it lives in the agent pod, because the real vendor CLI needs one. For Claude you can take it out: `tiny gateway on` keeps it in the egress proxy and gives pods a placeholder, and `tiny federation` (API billing) stores none at all. A Gemini API key goes to the proxy the same way whenever the allow-list is on. Either way a compromised session can still spend quota while it runs; it can't walk off with a long-lived key ([details](https://tinysystems.dev/docs/model-credentials/)) |
 | HTTPS to the internet | by default, yes: a NetworkPolicy matches addresses, not hostnames. The [hostname allow-list](https://tinysystems.dev/docs/egress/) narrows it to named hosts — though allow-listing `github.com` still permits a gist |
 | the agent's own tool calls | it runs `--permission-mode bypassPermissions`. `ask_human` is cooperative — nothing intercepts it |
 | a deploy key, if you add one | `tiny setup` offers to mint one, and the entrypoint copies it to the agent's `~/.ssh`. Convenient for private repos, but it is a long-lived write credential in the pod. The outbox exists so you never have to |
@@ -324,7 +324,7 @@ transcript resumes.
 | `tiny pull <session> [dir]` | bring a session's workspace back to this machine |
 | `tiny shell <session>` | shell on a session's workspace — finished sessions too |
 | `tiny questions` | every decision waiting on a human; `--json` for event sources, `--all` to include idle nudges |
-| `tiny gateway on` | keep the Claude credential in the egress proxy; agent pods hold a placeholder (`tiny federation` stores none, for API billing) |
+| `tiny gateway on` | keep the Claude credential in the egress proxy; agent pods hold a placeholder (`tiny federation` stores none, for API billing). A Gemini API key is kept there without asking whenever the allow-list is on |
 | `tiny egress denied` | hosts agents tried to reach and were refused by the allow-list; `tiny egress allow <host>` widens it |
 | `tiny new --agent gemini …` on an older allow-list | names the hosts the agent needs that the list refuses and asks before adding them (`--yes` adds them); declined, nothing starts |
 | `tiny answer <question> <text>` | answer a ✳ card — and perform its action, as you |
@@ -392,7 +392,7 @@ Things this does not do well yet, so you don't discover them the hard way:
 - **The model is not self-hosted.** Agents sign in with a Claude or
   ChatGPT subscription and call cloud APIs. By default that credential
   lives in the agent pod; `tiny gateway on` or `tiny federation` takes the
-  Claude one out, but an injected agent can still burn your quota while
+  Claude one out (a Gemini key is out whenever the allow-list is on), but an injected agent can still burn your quota while
   it runs. Scope the account, restrict egress if your CNI can.
 - **You need a machine that stays on.** kind on a laptop is fine for
   trying it, but sessions there die with the laptop — the point is a
@@ -410,7 +410,11 @@ Things this does not do well yet, so you don't discover them the hard way:
   Claude's has been through a real limit for us.
 - **Gemini is the newest agent.** Its session resume (`--resume latest`)
   and chat reading follow Gemini CLI 0.71; the Changes tab, questions and
-  permission cards work as for the others.
+  permission cards work as for the others. It signs in with a Gemini API
+  key: Google ended free Google-account sign-in for Gemini CLI in June
+  2026. Gemini CLI also asks before some commands even in YOLO mode (when
+  parts of one came from text it doesn't trust); tiny shows that as a
+  question with Allow once / Decline and types the answer into its prompt.
 - **Images must be glibc with git for Claude and Gemini** — alpine works
   only for Codex sessions (its binary is static musl). Gemini runs on
   Node, which also needs libstdc++ (debian, ubuntu and fedora images have

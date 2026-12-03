@@ -40,12 +40,11 @@ func (s *Store) MissingAgentHosts(ctx context.Context, agent string) []string {
 	if err != nil || eg.Mode != EgressAllowList {
 		return nil
 	}
-	if agent == workload.AgentClaude {
-		// With the model gateway on, the proxy itself carries Claude's
-		// traffic to the API.
-		if cfg, err := settings.Load(ctx, s.Kube.Client, s.Kube.Namespace); err == nil && cfg.ModelGateway != "" {
-			return nil
-		}
+	// With the model gateway on, the proxy itself carries the agent's
+	// traffic to its API.
+	if cfg, err := settings.Load(ctx, s.Kube.Client, s.Kube.Namespace); err == nil &&
+		(agent == workload.AgentClaude && cfg.ModelGateway != "" || agent == workload.AgentGemini && cfg.GeminiGateway) {
+		return nil
 	}
 	return missingHosts(egressproxy.NewRules(eg.Hosts), AgentHosts[agent])
 }

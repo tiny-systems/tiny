@@ -250,55 +250,78 @@ const (
 	envGeminiKey   = "GEMINI_API_KEY"
 )
 
-// setupGeminiToken offers a credential for `tiny new --agent gemini`: the
-// Google login gemini saved on this machine (~/.gemini/oauth_creds.json)
-// when there is one, a Gemini API key otherwise. Skipping is fine.
+// setupGeminiToken offers a credential for `tiny new --agent gemini`: a
+// Gemini API key, which Google's free tier and paid plans both use. Free
+// Google-account sign-in for Gemini CLI ended in June 2026; a Google login
+// saved on this machine (~/.gemini/oauth_creds.json) is still offered for
+// Code Assist Standard and Enterprise accounts. With the egress proxy on,
+// the key goes behind the model gateway, out of every pod. Skipping is fine.
 func setupGeminiToken(ctx context.Context, k *kube.Client) error {
+	store := &sessions.Store{Kube: k}
 	existing := &corev1.Secret{}
 	getErr := k.Client.Get(ctx, kube.Key(k.Namespace, workload.AgentEnvSecret), existing)
 	secretExists := getErr == nil
 	if getErr != nil && !apierrors.IsNotFound(getErr) {
 		return getErr
 	}
-	if secretExists && (len(existing.Data[envGeminiOAuth]) > 0 || len(existing.Data[envGeminiKey]) > 0) {
-		fmt.Print("  ✓ gemini credential present (tiny-agent-env) — replace it? [y/N] ")
+	inGateway, err := store.GeminiKeyInGateway(ctx)
+	if err != nil {
+		return err
+	}
+	if inGateway || secretExists && (len(existing.Data[envGeminiOAuth]) > 0 || len(existing.Data[envGeminiKey]) > 0) {
+		where := "tiny-agent-env"
+		if inGateway {
+			where = "the model gateway"
+		}
+		fmt.Printf("  ✓ gemini credential present (%s) — replace it? [y/N] ", where)
 		if !confirmed(readLine()) {
 			return nil
 		}
 	}
-	key, value := "", ""
-	home, _ := os.UserHomeDir()
-	if raw, err := os.ReadFile(filepath.Join(home, ".gemini", "oauth_creds.json")); err == nil && len(raw) > 0 {
-		fmt.Print("  Found a Google login for gemini (~/.gemini/oauth_creds.json) — store it for gemini sessions? [Y/n] ")
-		if answer := readLine(); answer == "" || confirmed(answer) {
-			key, value = envGeminiOAuth, string(raw)
-		}
+	fmt.Println("\n  Gemini sessions (`tiny new --agent gemini`) need a Gemini API key:")
+	fmt.Println("  create one at https://aistudio.google.com/apikey (a free tier, then billed per use).")
+	fmt.Print("  Paste Gemini API key (input hidden, empty to skip): ")
+	v, err := readSecret()
+	if err != nil {
+		return err
 	}
-	if key == "" {
-		fmt.Println("\n  Gemini sessions (`tiny new --agent gemini`) need a Google login or a")
-		fmt.Println("  Gemini API key (aistudio.google.com/apikey).")
-		fmt.Print("  Paste Gemini API key (input hidden, empty to skip): ")
-		v, err := readSecret()
+	if v != "" {
+		behind, err := store.StoreGeminiKey(ctx, v)
 		if err != nil {
-			return err
+			return fmt.Errorf("store gemini key: %w", err)
 		}
-		if v == "" {
-			fmt.Println("  – skipped; gemini sessions won't authenticate until a credential is set")
-			return nil
+		if behind {
+			fmt.Println("  ✓ gemini key stored in the model gateway: sessions hold only a placeholder")
+		} else {
+			fmt.Println("  ✓ gemini key stored (tiny-agent-env); with the allow-list on (tiny egress) it moves out of sessions")
 		}
-		key, value = envGeminiKey, v
+		return nil
+	}
+	home, _ := os.UserHomeDir()
+	raw, rerr := os.ReadFile(filepath.Join(home, ".gemini", "oauth_creds.json"))
+	if rerr != nil || len(raw) == 0 {
+		fmt.Println("  – skipped; gemini sessions won't authenticate until a key is set")
+		return nil
+	}
+	fmt.Print("  Found a Google login for gemini (~/.gemini/oauth_creds.json). It works only for\n" +
+		"  Code Assist Standard or Enterprise accounts — store it anyway? [y/N] ")
+	if !confirmed(readLine()) {
+		fmt.Println("  – skipped; gemini sessions won't authenticate until a key is set")
+		return nil
+	}
+	if err := store.RemoveGeminiKey(ctx); err != nil {
+		return err
 	}
 	if !secretExists {
 		existing = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: workload.AgentEnvSecret, Namespace: k.Namespace}}
+	} else if err := k.Client.Get(ctx, kube.Key(k.Namespace, workload.AgentEnvSecret), existing); err != nil {
+		return err
 	}
 	if existing.Data == nil {
 		existing.Data = map[string][]byte{}
 	}
-	// One kind at a time: a stale key must not outrank a new login.
-	delete(existing.Data, envGeminiOAuth)
 	delete(existing.Data, envGeminiKey)
-	existing.Data[key] = []byte(value)
-	var err error
+	existing.Data[envGeminiOAuth] = raw
 	if secretExists {
 		err = k.Client.Update(ctx, existing)
 	} else {
@@ -307,7 +330,7 @@ func setupGeminiToken(ctx context.Context, k *kube.Client) error {
 	if err != nil {
 		return fmt.Errorf("store gemini credential in tiny-agent-env: %w", err)
 	}
-	fmt.Printf("  ✓ gemini credential stored (%s)\n", key)
+	fmt.Printf("  ✓ gemini credential stored (%s)\n", envGeminiOAuth)
 	return nil
 }
 

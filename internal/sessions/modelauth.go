@@ -55,7 +55,7 @@ func (s *Store) GatewayOn(ctx context.Context) (string, error) {
 			return "", ErrNoClaudeCredential
 		}
 	}
-	keep := extraAccounts(stored)
+	keep := keepGeminiKey(stored, extraAccounts(stored))
 	keep[name] = value
 	if err := s.writeSecret(ctx, workload.ModelCredentialSecret, keep, true); err != nil {
 		return "", err
@@ -89,6 +89,10 @@ func (s *Store) GatewayOff(ctx context.Context) error {
 	if err := s.setSettingKeys(ctx, map[string]string{settings.KeyModelGateway: ""}); err != nil {
 		return err
 	}
+	// The Gemini key stays behind the gateway; only Claude's go.
+	if len(stored[geminiKey]) > 0 {
+		return s.writeSecret(ctx, workload.ModelCredentialSecret, map[string]string{geminiKey: string(stored[geminiKey])}, true)
+	}
 	return client.IgnoreNotFound(s.Kube.Client.Delete(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: s.Kube.Namespace, Name: workload.ModelCredentialSecret},
 	}))
@@ -117,6 +121,7 @@ func (s *Store) StoreGatewayCredential(ctx context.Context, name, value string) 
 	if pickName, _ := pickClaudeCredential(data); pickName == "" || pickName == name {
 		keep = extraAccounts(data)
 	}
+	keep = keepGeminiKey(data, keep)
 	keep[name] = value
 	if err := s.writeSecret(ctx, workload.ModelCredentialSecret, keep, true); err != nil {
 		return err

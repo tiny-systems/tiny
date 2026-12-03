@@ -58,6 +58,20 @@ func main() {
 	case "--inbox":
 		deliverInbox()
 		return
+	case "--gemini":
+		// Gemini's Notification hook: its JSON on stdin says what it asks.
+		if body = geminiNotify(os.Stdin); body == nil {
+			return
+		}
+	case "--permission":
+		if len(os.Args) > 2 {
+			key := ""
+			if len(os.Args) > 3 {
+				key = os.Args[3]
+			}
+			watchPermission(os.Args[2], key)
+		}
+		return
 	case "--statusline":
 		// Claude Code's status line: its JSON on stdin carries the plan's
 		// 5-hour and weekly limits. Kept for the app, echoed in the pane.
@@ -625,6 +639,9 @@ func promptReady(tmux string) bool {
 		return false
 	}
 	screen := string(out)
+	if menu, _ := promptOnScreen(screen, ""); menu {
+		return false // Gemini's approval menu: typing would answer it
+	}
 	return strings.Contains(screen, "bypass permissions") ||
 		strings.Contains(screen, "esc to interrupt") ||
 		strings.Contains(screen, "to interrupt") ||

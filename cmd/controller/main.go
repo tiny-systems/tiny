@@ -62,6 +62,8 @@ func runProxy(args []string) {
 	credDir := fs.String("model-credential-dir", "/etc/tiny-model",
 		"directory holding the Claude credential the gateway attaches")
 	upstream := fs.String("model-upstream", "https://api.anthropic.com", "where the gateway forwards")
+	geminiUpstream := fs.String("gemini-upstream", "https://generativelanguage.googleapis.com",
+		"where the gateway forwards Gemini calls")
 	_ = fs.Parse(args)
 
 	rules, err := egressproxy.LoadRules(*allowFile)
@@ -102,10 +104,15 @@ func runProxy(args []string) {
 		if err != nil {
 			log.Fatalf("model gateway upstream: %v", err)
 		}
-		gw := &http.Server{Addr: *gatewayAddr, Handler: egressproxy.NewGateway(up, *credDir),
-			ReadHeaderTimeout: 20 * time.Second}
+		gup, err := url.Parse(*geminiUpstream)
+		if err != nil {
+			log.Fatalf("gemini gateway upstream: %v", err)
+		}
+		routes := egressproxy.Routes(egressproxy.NewGateway(up, *credDir), egressproxy.NewGeminiGateway(gup, *credDir))
+		gw := &http.Server{Addr: *gatewayAddr, Handler: routes, ReadHeaderTimeout: 20 * time.Second}
 		go func() { log.Fatal(gw.ListenAndServe()) }()
-		log.Printf("model gateway on %s, forwarding /v1/ to %s with the credential in %s", *gatewayAddr, *upstream, *credDir)
+		log.Printf("model gateway on %s, forwarding /v1/ to %s and %s/ to %s with the credentials in %s",
+			*gatewayAddr, *upstream, egressproxy.GeminiPrefix, *geminiUpstream, *credDir)
 	}
 
 	log.Printf("tiny egress proxy on %s, allow-list %s", *addr, *allowFile)
