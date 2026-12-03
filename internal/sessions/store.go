@@ -86,6 +86,9 @@ type Row struct {
 	// Shown is what the agent put in front of the operator (show_user),
 	// oldest first.
 	Shown []agentsv1.ShownFile
+	// InboxWait is why a message in its inbox hasn't gone in yet, nil when
+	// nothing is held up (status.inboxWait).
+	InboxWait *agentsv1.InboxWait
 }
 
 // NeedsHuman reports whether the row should wear the amber mark.
@@ -301,15 +304,16 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 				}
 				return ""
 			}(),
-			Pod:      podName,
-			Age:      now.Sub(se.CreationTimestamp.Time),
-			Question: open[se.Name],
-			Shown:    se.Status.Shown,
-			Paused:   se.Annotations[PausedAnnotation] == trueWord,
-			Asleep:   asleep && !waking,
-			Waking:   waking,
-			Command:  se.Spec.Agent == commandAgent,
-			Agent:    se.Spec.Agent,
+			Pod:       podName,
+			Age:       now.Sub(se.CreationTimestamp.Time),
+			Question:  open[se.Name],
+			Shown:     se.Status.Shown,
+			InboxWait: se.Status.InboxWait,
+			Paused:    se.Annotations[PausedAnnotation] == trueWord,
+			Asleep:    asleep && !waking,
+			Waking:    waking,
+			Command:   se.Spec.Agent == commandAgent,
+			Agent:     se.Spec.Agent,
 		})
 	}
 	// Creation order, oldest first: rows never jump when a question arrives

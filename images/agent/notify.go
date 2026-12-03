@@ -625,25 +625,41 @@ func geminiReply(line []byte) string {
 	return strings.TrimSpace(b.String())
 }
 
+// Why a message waits in the inbox, as Session status.inboxWait says it.
+const (
+	waitStarting = "starting"
+	waitBusy     = "busy"
+	waitApproval = "approval"
+	waitInput    = "input"
+)
+
 // promptReady reports whether the agent's terminal is accepting input.
-// The footer line the CLIs draw once interactive ("bypass permissions",
-// "esc to interrupt") is the signal; before it, keystrokes land in the
-// boot splash and vanish.
-func promptReady(tmux string) bool {
-	out, err := exec.Command(tmux, "capture-pane", "-p", "-t", "main").Output()
-	if err != nil {
-		return false
-	}
-	screen := string(out)
+func promptReady(tmux string) bool { return promptState(captureScreen(tmux)) == "" }
+
+func captureScreen(tmux string) string {
+	out, _ := exec.Command(tmux, "capture-pane", "-p", "-t", "main").Output()
+	return string(out)
+}
+
+// promptState says why the agent's screen won't take a message ("" when
+// it will). The footer line the CLIs draw once interactive ("bypass
+// permissions", "esc to interrupt") is the signal; before it, keystrokes
+// land in the boot splash and vanish.
+func promptState(screen string) string {
 	if promptOnScreen(screen) {
-		return false // Gemini's approval menu: typing would answer it
+		return waitApproval // Gemini's approval menu: typing would answer it
 	}
-	return strings.Contains(screen, "bypass permissions") ||
-		strings.Contains(screen, "esc to interrupt") ||
-		strings.Contains(screen, "to interrupt") ||
-		strings.Contains(screen, "Type your message") || // gemini, idle
-		strings.Contains(screen, "YOLO mode") || // gemini's footer, before 0.71
-		strings.Contains(screen, "YOLO Ctrl+Y") // and since
+	for _, mark := range []string{
+		"bypass permissions", "esc to interrupt", "to interrupt",
+		"Type your message", // gemini, idle
+		"YOLO mode",         // gemini's footer, before 0.71
+		"YOLO Ctrl+Y",       // and since
+	} {
+		if strings.Contains(screen, mark) {
+			return ""
+		}
+	}
+	return waitStarting
 }
 
 // emptyInput makes sure a message typed in won't be glued to text already
@@ -654,10 +670,7 @@ func emptyInput(tmux string) bool {
 	if os.Getenv("TINY_AGENT") != "gemini" {
 		return true
 	}
-	screen := func() string {
-		out, _ := exec.Command(tmux, "capture-pane", "-p", "-t", "main").Output()
-		return string(out)
-	}
+	screen := func() string { return captureScreen(tmux) }
 	if geminiInputEmpty(screen()) {
 		return true
 	}
@@ -767,8 +780,16 @@ func deliverInbox() {
 		pending:   pending,
 		schedules: activeSchedules(session.Spec.Schedules),
 	})
-	if len(session.Spec.Inbox) == 0 && len(session.Spec.Schedules) == 0 {
-		return
+	wait := deliver(tmux, session.Spec.Inbox, session.Spec.Schedules, delivered, session.Status.Turn)
+	recordWait(api, wait)
+}
+
+// deliver types what's due into the agent and says why anything left in
+// the inbox still waits ("" when nothing does).
+func deliver(tmux string, inbox []inboxMessage, schedules []schedule, delivered map[string]bool, turn string) string {
+	pending := len(toDeliver(inbox, delivered, true)) > 0
+	if len(inbox) == 0 && len(schedules) == 0 {
+		return ""
 	}
 
 	// The agent's prompt only accepts input once its UI is up. Before that
@@ -776,40 +797,72 @@ func deliverInbox() {
 	// the keystrokes are lost — and we would then mark the message
 	// delivered and never retry, leaving the session idle with its task
 	// gone. Wait for the prompt's ready marker before delivering anything.
-	if !promptReady(tmux) {
-		return // not accepting input yet; retry next tick
+	if st := promptState(captureScreen(tmux)); st != "" {
+		if !pending {
+			return ""
+		}
+		return st // not accepting input yet; retry next tick
 	}
-	idle := session.Status.Turn != turnBusy && !recentlyQueued(time.Now())
-	msgs := toDeliver(session.Spec.Inbox, delivered, idle)
+	idle := turn != turnBusy && !recentlyQueued(time.Now())
+	msgs := toDeliver(inbox, delivered, idle)
 	// A due schedule is a queued message: it waits for the turn to end.
 	if idle && !slices.ContainsFunc(msgs, func(m inboxMessage) bool { return m.Queued }) {
-		if m, ok := dueSchedule(session.Spec.Schedules, time.Now()); ok {
+		if m, ok := dueSchedule(schedules, time.Now()); ok {
 			msgs = append(msgs, m)
 		}
 	}
 	for _, msg := range msgs {
 		if !emptyInput(tmux) {
-			return // text left in the agent's input box; try next tick
+			return waitInput // text left in the agent's input box; try next tick
 		}
 		if msg.Queued {
 			_ = os.WriteFile(queueSentPath, nil, 0o644)
 		}
 		if err := exec.Command(tmux, "send-keys", "-t", "main", "-l", "--", msg.Text).Run(); err != nil {
-			return // tmux not up yet; retry next tick
+			return waitStarting // tmux not up yet; retry next tick
 		}
 		if err := exec.Command(tmux, "send-keys", "-t", "main", "Enter").Run(); err != nil {
-			return
+			return waitStarting
 		}
 		f, err := os.OpenFile(deliveredPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
-			return
+			return waitStarting
 		}
 		_, _ = fmt.Fprintln(f, msg.ID)
 		_ = f.Close()
+		delivered[msg.ID] = true
 		if msg.schedule != "" {
 			markFired(msg.schedule, time.Now())
 		}
 	}
+	if len(toDeliver(inbox, delivered, true)) > 0 {
+		return waitBusy // queued messages behind the turn
+	}
+	return ""
+}
+
+// waitPath holds the inbox wait reason last written to the Session, so
+// status changes only when the reason does.
+var waitPath = "/workspace/.tiny/inbox-wait"
+
+// recordWait tells the Session why its inbox waits: the app shows it under
+// the message instead of a bare "sent". It writes only on a change; with
+// no record on the workspace (a fresh one) it writes once to be sure.
+func recordWait(api *kubeAPI, reason string) {
+	last, err := os.ReadFile(waitPath)
+	if err == nil && string(last) == reason {
+		return
+	}
+	body := []byte(`{"status":{"inboxWait":null}}`)
+	if reason != "" {
+		body = fmt.Appendf(nil, `{"status":{"inboxWait":{"reason":%q,"since":%q}}}`,
+			reason, time.Now().UTC().Format(time.RFC3339))
+	}
+	if err := api.patch(api.sessionURL()+"/status", body); err != nil {
+		fmt.Fprintf(os.Stderr, "inbox: cannot record why it waits: %v\n", err)
+		return
+	}
+	_ = os.WriteFile(waitPath, []byte(reason), 0o644)
 }
 
 // deliveredPath lists the inbox ids already typed in, on the workspace so

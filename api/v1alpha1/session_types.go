@@ -252,6 +252,12 @@ type SessionStatus struct {
 	// pod clears it.
 	// +optional
 	Asleep bool `json:"asleep,omitempty"`
+	// InboxWait says why a message in the inbox hasn't been typed into the
+	// agent yet, written by the session's own pod when the reason changes
+	// and cleared once nothing waits. Absent means nothing is held up, or a
+	// pod too old to say.
+	// +optional
+	InboxWait *InboxWait `json:"inboxWait,omitempty"`
 	// Usage is the agent container's own accounting, self-reported from its
 	// cgroup every ~30s — no metrics-server, no cluster-scoped RBAC.
 	// +optional
@@ -268,6 +274,26 @@ type SessionStatus struct {
 // DefaultIdleSleepMinutes is how long a session waits for a message
 // before it sleeps, when its spec does not say.
 const DefaultIdleSleepMinutes = 30
+
+// InboxWait is why inbox messages are waiting, and since when.
+type InboxWait struct {
+	// Reason: starting (the agent's prompt isn't up yet), busy (a queued
+	// message waits for the turn to end), approval (the agent's own
+	// approval prompt is open; typing would answer it), input (its input
+	// box holds text that couldn't be cleared).
+	// +kubebuilder:validation:Enum=starting;busy;approval;input
+	Reason string `json:"reason"`
+	// Since is when this reason began.
+	Since metav1.Time `json:"since"`
+}
+
+// Reasons a message waits in the inbox (InboxWait.Reason).
+const (
+	InboxWaitStarting = "starting"
+	InboxWaitBusy     = "busy"
+	InboxWaitApproval = "approval"
+	InboxWaitInput    = "input"
+)
 
 // MaxShown is how many show_user entries a session keeps.
 const MaxShown = 20

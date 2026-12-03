@@ -348,6 +348,33 @@ spec:
                   the transcript by the Stop hook every turn. A name the operator gives
                   in an app lives in the DisplayNameAnnotation and wins over it.
                 type: string
+              inboxWait:
+                description: |-
+                  InboxWait says why a message in the inbox hasn't been typed into the
+                  agent yet, written by the session's own pod when the reason changes
+                  and cleared once nothing waits. Absent means nothing is held up, or a
+                  pod too old to say.
+                properties:
+                  reason:
+                    description: |-
+                      Reason: starting (the agent's prompt isn't up yet), busy (a queued
+                      message waits for the turn to end), approval (the agent's own
+                      approval prompt is open; typing would answer it), input (its input
+                      box holds text that couldn't be cleared).
+                    enum:
+                    - starting
+                    - busy
+                    - approval
+                    - input
+                    type: string
+                  since:
+                    description: Since is when this reason began.
+                    format: date-time
+                    type: string
+                required:
+                - reason
+                - since
+                type: object
               message:
                 description: Message says why, when a phase needs explaining.
                 type: string
