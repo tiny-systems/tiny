@@ -23,6 +23,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // Gemini's choices, in its menu's order. The first is highlighted when
@@ -81,7 +82,7 @@ const maxShown = 8000
 
 func tooLong(cmd string) bool { return len([]rune(strings.TrimSpace(cmd))) > maxShown }
 
-// visible makes control characters show (as \x1b and so on), so nothing in
+// visible makes control characters show (as \x1b, \u200b and so on), so nothing in
 // a command can hide, move or recolour the text around it. Line breaks
 // and tabs stay: commands span lines.
 func visible(s string) string {
@@ -91,7 +92,11 @@ func visible(s string) string {
 		case r == '\n' || r == '\t':
 			b.WriteRune(r)
 		case hidden(r):
-			fmt.Fprintf(&b, "\\x%02x", r)
+			if r <= 0xff {
+				fmt.Fprintf(&b, "\\x%02x", r)
+			} else {
+				fmt.Fprintf(&b, "\\u%04x", r)
+			}
 		default:
 			b.WriteRune(r)
 		}
@@ -99,11 +104,11 @@ func visible(s string) string {
 	return b.String()
 }
 
-// hidden reports characters that act instead of showing: C0 and C1
-// controls, line and paragraph separators, and bidirectional overrides.
+// hidden reports characters that act instead of showing: every control
+// (Cc) and format character (Cf: zero-width spaces, direction marks and
+// overrides, and the like), and the line and paragraph separators.
 func hidden(r rune) bool {
-	return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
-		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // permissionOptions are the choices a card offers: no Allow once for a

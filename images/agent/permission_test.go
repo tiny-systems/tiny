@@ -74,9 +74,10 @@ func TestGeminiNotifyPlainNote(t *testing.T) {
 func TestPermissionCardShowsAllItApproves(t *testing.T) {
 	var n geminiNotification
 	n.Details.Type = "exec"
-	n.Details.Command = "echo hi\x1b[2K\rrm -rf ~ \u202e"
+	n.Details.Command = "echo hi\x1b[2K\rrm -rf ~ \u202e\u200b\u2066é"
 	got := permissionText(n)
-	if strings.ContainsAny(got, "\x1b\r\u202e") || !strings.Contains(got, `\x1b[2K\x0drm -rf ~ \x202e`) {
+	want := `\x1b[2K\x0drm -rf ~ \u202e\u200b\u2066é`
+	if strings.ContainsAny(got, "\x1b\r\u202e\u200b\u2066") || !strings.Contains(got, want) {
 		t.Fatalf("text: %q", got)
 	}
 	if opts := permissionOptions(n); len(opts) != 2 {
