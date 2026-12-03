@@ -84,6 +84,10 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	h.SandboxAvailable, _ = workload.RuntimeClassExists(ctx, c.Kube.Client, "gvisor")
 	h.Codex = envErr == nil && (len(env.Data["TINY_CODEX_AUTH_JSON"]) > 0 || len(env.Data["OPENAI_API_KEY"]) > 0)
 	h.Gemini = envErr == nil && (len(env.Data["TINY_GEMINI_OAUTH_JSON"]) > 0 || len(env.Data["GEMINI_API_KEY"]) > 0)
+	if !h.Gemini {
+		// With the allow-list on, the key sits in the gateway instead.
+		h.Gemini, _ = c.GeminiKeyInGateway(ctx)
+	}
 	switch {
 	case cfg.Federation.On():
 		h.SignIn = SignInFederation

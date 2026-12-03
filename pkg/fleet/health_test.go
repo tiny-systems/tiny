@@ -90,3 +90,26 @@ func TestHealthReportsTheSandbox(t *testing.T) {
 		t.Fatalf("sandbox %q available %v", h.Sandbox, h.SandboxAvailable)
 	}
 }
+
+// A Gemini key kept in the gateway counts as signed in: the new-helper
+// form warned "Gemini isn't signed in" on a greenhouse that was.
+func TestHealthSeesTheGeminiKeyInTheGateway(t *testing.T) {
+	s := runtime.NewScheme()
+	if err := corev1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: settings.Name},
+		Data: map[string]string{"egressProxy": "true", settings.KeyGeminiGateway: "true"}}
+	cred := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: workload.ModelCredentialSecret},
+		Data: map[string][]byte{"GEMINI_API_KEY": []byte("k")}}
+	kc := clientfake.NewClientBuilder().WithScheme(s).WithObjects(cm, cred).Build()
+	c := &Client{Store: &sessions.Store{Kube: &kube.Client{Client: kc, Namespace: "agents",
+		RESTConfig: &rest.Config{Host: "http://127.0.0.1:1"}}}}
+	h, err := c.Health(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.Gemini {
+		t.Fatal("a Gemini key in the gateway reads as not signed in")
+	}
+}
