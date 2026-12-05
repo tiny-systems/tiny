@@ -315,13 +315,13 @@ func showFederation(ctx context.Context, store *sessions.Store) error {
 	if audience == "" {
 		audience = settings.DefaultFederationAudience
 	}
-	fmt.Println("\n  For the Claude Console (Settings → Workload identity → Connect workload → Kubernetes):")
+	fmt.Println("\n  For the Claude Console (Settings → Workload identity → Connect workload):")
 	fmt.Printf("    issuer URL:  %s\n", issuer)
 	fmt.Printf("    subject:     system:serviceaccount:%s:tiny-session\n", store.Kube.Namespace)
 	fmt.Printf("    audience:    %s\n", audience)
-	fmt.Println("\n  If the issuer isn't reachable from the internet, choose inline keys and paste:")
+	fmt.Println("\n  Issuer reachable from the internet: choose Kubernetes. Not reachable (most self-hosted\n  clusters): choose Custom OIDC, paste these keys, and tick the reachable box; inline keys\n  are never fetched.")
 	fmt.Println(jwks)
-	fmt.Println("\n  Then: tiny federation set --rule fdrl_... --organization <org id> --service-account svac_...")
+	fmt.Println("\n  Then: tiny federation set --rule fdrl_... --organization <org id> --service-account svac_... --workspace wrkspc_...")
 	return nil
 }
 
