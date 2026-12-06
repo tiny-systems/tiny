@@ -75,6 +75,8 @@ type CreateInput struct {
 	CPU    string `json:"cpu,omitempty" jsonschema:"CPU request for the session, kubernetes quantity (e.g. '2', '500m')."`
 	Memory string `json:"memory,omitempty" jsonschema:"Memory request AND limit for the session (e.g. '4Gi')."`
 	User   string `json:"user,omitempty" jsonschema:"Numeric uid to run as, for images wired to a specific non-root user — buildah's build user is 1000. Omit for the default."`
+	Agent  string `json:"agent,omitempty" jsonschema:"Which coding agent the new session runs: claude, codex or gemini. Pick a different one than yourself for an independent second opinion. Omit for claude."`
+	Model  string `json:"model,omitempty" jsonschema:"Model override for that agent. Omit for its default."`
 }
 
 // CreateOutput names what was made.
@@ -90,8 +92,21 @@ func (s *Server) sessionCreate(ctx context.Context, _ *mcp.CallToolRequest, in C
 	if strings.TrimSpace(in.Task) == "" {
 		return nil, CreateOutput{}, fmt.Errorf("task is required")
 	}
+	agent := strings.ToLower(strings.TrimSpace(in.Agent))
+	switch agent {
+	case "", "claude", "codex", "gemini":
+	default:
+		return nil, CreateOutput{}, fmt.Errorf("agent %q: say claude, codex or gemini", in.Agent)
+	}
 	asker := s.sessionFor(ctx)
-	ask := fmt.Sprintf("Session %s wants to start a new session with the task: %q", orUnknown(asker.Name), in.Task)
+	who := "a new session"
+	if agent != "" {
+		who = "a new " + agent + " session"
+	}
+	ask := fmt.Sprintf("Session %s wants to start %s with the task: %q", orUnknown(asker.Name), who, in.Task)
+	if in.Model != "" {
+		ask += fmt.Sprintf(" on model %s", in.Model)
+	}
 	if in.Image != "" {
 		ask += fmt.Sprintf(" in image %s", in.Image)
 	}
@@ -110,6 +125,8 @@ func (s *Server) sessionCreate(ctx context.Context, _ *mcp.CallToolRequest, in C
 				"cpu":    in.CPU,
 				"memory": in.Memory,
 				"user":   in.User,
+				"agent":  agent,
+				"model":  strings.TrimSpace(in.Model),
 			},
 		})
 	if err != nil {

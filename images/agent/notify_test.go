@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -322,5 +324,46 @@ func TestEmptyInputClearsGeminisBox(t *testing.T) {
 	t.Setenv("TINY_AGENT", "claude")
 	if !emptyInput(fakeTmux(t, "❯ half-typed")) {
 		t.Fatal("Claude's box is left alone and not waited on")
+	}
+}
+
+func TestFramePeerIsOneLineAndSaysWhoItIs(t *testing.T) {
+	got := framePeer("codex-reviewer", peerMessage{ID: "m-9", Text: "Looks fine.\nOne nit:\n  rename x", InReplyTo: ""})
+	if strings.Contains(got, "\n") {
+		t.Fatalf("a newline would submit early: %q", got)
+	}
+	wants := []string{"codex-reviewer", "not your operator", `inReplyTo="m-9"`, "Looks fine. One nit: rename x"}
+	for _, want := range wants {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	r := framePeer("a", peerMessage{ID: "m-2", Text: "ok", InReplyTo: "m-1"})
+	if !strings.Contains(r, "Reply") || !strings.Contains(r, "m-1") {
+		t.Errorf("reply framing: %q", r)
+	}
+}
+
+func TestPeerMessagesPicksWhatsAddressedHere(t *testing.T) {
+	created := time.Date(2026, 12, 6, 23, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/agents.tinysystems.io/v1alpha1/namespaces/agents/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[
+		  {"metadata":{"name":"s-1"},"status":{"sent":[
+		    {"id":"m-self","to":"s-1","text":"own","at":"2026-12-06T23:30:00Z"}]}},
+		  {"metadata":{"name":"codex-reviewer"},"status":{"sent":[
+		    {"id":"m-old","to":"s-1","text":"before this session existed","at":"2026-12-06T22:00:00Z"},
+		    {"id":"m-other","to":"s-2","text":"not for s-1","at":"2026-12-06T23:30:00Z"},
+		    {"id":"m-1","to":"s-1","text":"LGTM","inReplyTo":"m-0","at":"2026-12-06T23:30:00Z"}]}}]}`))
+	}))
+	defer srv.Close()
+	api := &kubeAPI{base: srv.URL, ns: "agents", session: "s-1", c: srv.Client()}
+	got := peerMessages(api, created)
+	if len(got) != 1 || got[0].ID != "peer:codex-reviewer:m-1" || !got[0].Queued ||
+		!strings.Contains(got[0].Text, "LGTM") {
+		t.Fatalf("got %+v", got)
 	}
 }

@@ -269,7 +269,36 @@ type SessionStatus struct {
 	// +optional
 	// +kubebuilder:validation:MaxItems=20
 	Shown []ShownFile `json:"shown,omitempty"`
+	// Sent holds the messages this session sent to other sessions with
+	// the session_send tool, newest last, at most MaxSent. A session
+	// writes only its own status, so it can't touch another session: each
+	// recipient's pod reads the sent lists for messages to it and delivers
+	// them, marked as coming from another agent rather than the operator.
+	// +optional
+	// +kubebuilder:validation:MaxItems=20
+	Sent []PeerMessage `json:"sent,omitempty"`
 }
+
+// PeerMessage is one message from a session to another.
+type PeerMessage struct {
+	// ID is unique among the sender's sent messages.
+	// +kubebuilder:validation:MinLength=1
+	ID string `json:"id"`
+	// To is the recipient session's name.
+	// +kubebuilder:validation:MinLength=1
+	To string `json:"to"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=8000
+	Text string `json:"text"`
+	// InReplyTo is the ID of the recipient's message this answers, when it
+	// is a reply.
+	// +optional
+	InReplyTo string      `json:"inReplyTo,omitempty"`
+	At        metav1.Time `json:"at"`
+}
+
+// MaxSent is how many sent messages a session keeps in its status.
+const MaxSent = 20
 
 // DefaultIdleSleepMinutes is how long a session waits for a message
 // before it sleeps, when its spec does not say.

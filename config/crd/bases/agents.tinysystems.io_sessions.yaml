@@ -389,6 +389,44 @@ spec:
               pod:
                 description: Pod running the session, when one exists.
                 type: string
+              sent:
+                description: |-
+                  Sent holds the messages this session sent to other sessions with
+                  the session_send tool, newest last, at most MaxSent. A session
+                  writes only its own status, so it can't touch another session: each
+                  recipient's pod reads the sent lists for messages to it and delivers
+                  them, marked as coming from another agent rather than the operator.
+                items:
+                  description: PeerMessage is one message from a session to another.
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    id:
+                      description: ID is unique among the sender's sent messages.
+                      minLength: 1
+                      type: string
+                    inReplyTo:
+                      description: |-
+                        InReplyTo is the ID of the recipient's message this answers, when it
+                        is a reply.
+                      type: string
+                    text:
+                      maxLength: 8000
+                      minLength: 1
+                      type: string
+                    to:
+                      description: To is the recipient session's name.
+                      minLength: 1
+                      type: string
+                  required:
+                  - at
+                  - id
+                  - text
+                  - to
+                  type: object
+                maxItems: 20
+                type: array
               shown:
                 description: |-
                   Shown lists the files the agent put in front of the operator with

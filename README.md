@@ -247,7 +247,9 @@ replacement mounts the same workspace and resumes the transcript.
 - A **Session** is a Kubernetes object whose workload is a plain
   Deployment: the agent in a detachable tmux plus a small **tiny-mcp**
   sidecar on localhost — the agent's toolbox (`ask_human`, `set_title`,
-  `show_user`, `session_list`, `session_create`, `expose_port`, `enable_store`).
+  `show_user`, `session_list`, `session_create`, `session_send`, `await_reply`,
+  `expose_port`, `enable_store`). Sessions of different agents can message
+  each other; see [spawning](https://tinysystems.dev/docs/spawning/).
   Kubernetes itself resurrects dead pods — kill one mid-task and the
   replacement resumes the transcript; that is stock ReplicaSet behavior,
   not tiny code.

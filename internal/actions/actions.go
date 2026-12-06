@@ -85,6 +85,8 @@ func createSession(ctx context.Context, c client.Client, q *agentsv1.Question, p
 			Task:  p["task"],
 			Repo:  p["repo"],
 			Image: p["image"],
+			Agent: p["agent"],
+			Model: p["model"],
 		},
 	}
 	if p["cpu"] != "" || p["memory"] != "" {

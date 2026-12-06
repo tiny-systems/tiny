@@ -123,6 +123,18 @@ func (s *Server) MCP() *mcp.Server {
 			"small change you could finish yourself, and never block your own task on a spawn you can do without.",
 	}, s.sessionCreate)
 	mcp.AddTool(srv, &mcp.Tool{
+		Name: "session_send",
+		Description: "Send a message to another session in this cluster: another coding agent (Claude Code, Codex or " +
+			"Gemini CLI), not the human. Use it to ask a peer for a review, a second opinion or a piece of work, or to " +
+			"answer a message a peer sent you (pass its id as inReplyTo). It returns at once with a message id; call " +
+			"await_reply to wait for the answer. Write it self-contained: the peer can't see your conversation. " +
+			"At most 12 messages an hour.",
+	}, s.sessionSend)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "await_reply",
+		Description: "Wait for another session's answer to a message you sent with session_send. Blocks up to 10 minutes, then says to call again.",
+	}, s.awaitReply)
+	mcp.AddTool(srv, &mcp.Tool{
 		Name: "enable_store",
 		Description: "Enable the namespace's shared artifact store (minio) when `mc` has no `store` alias. Goes " +
 			"through the approval gate — instant when namespace policy pre-consents. Returns the mc command " +
