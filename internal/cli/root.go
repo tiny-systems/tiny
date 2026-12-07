@@ -52,6 +52,7 @@ const defaultNamespace = "tiny"
 func Execute(version string) error {
 	cliVersion = version
 	workload.SetDefaultImageTag(version)
+	runtimeinstall.SetVersion(version)
 	// client-go logs unhandled stream errors straight to stderr — over the
 	// TUI. Errors we care about come back through our own calls.
 	klog.SetLogger(logr.Discard())

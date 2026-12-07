@@ -113,3 +113,23 @@ func TestHealthSeesTheGeminiKeyInTheGateway(t *testing.T) {
 		t.Fatal("a Gemini key in the gateway reads as not signed in")
 	}
 }
+
+// A greenhouse installed before releases were stamped is offered the
+// update even though its CRD has every field: policies changed too.
+func TestHealthOffersTheUpdateToAnUnstampedGreenhouse(t *testing.T) {
+	s := runtime.NewScheme()
+	if err := corev1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "agents"}}
+	kc := clientfake.NewClientBuilder().WithScheme(s).WithObjects(ns).Build()
+	c := &Client{Store: &sessions.Store{Kube: &kube.Client{Client: kc, Namespace: "agents",
+		RESTConfig: &rest.Config{Host: "http://127.0.0.1:1"}}}}
+	h, err := c.Health(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.RuntimeOutdated || h.RuntimeVersion != "" {
+		t.Fatalf("outdated %v version %q, want outdated with no version", h.RuntimeOutdated, h.RuntimeVersion)
+	}
+}

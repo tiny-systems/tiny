@@ -23,6 +23,15 @@ type Health struct {
 	// cluster's CRD lacks: the runtime is older than this code, and new
 	// fields would be dropped. Empty means up to date.
 	RuntimeMissing []string `json:"runtimeMissing,omitempty"`
+	// RuntimeVersion is the tiny release that last installed the runtime
+	// here, "" when unknown or installed before releases were recorded.
+	RuntimeVersion string `json:"runtimeVersion,omitempty"`
+	// RuntimeLatest is the release this program would install, "" for a
+	// development build.
+	RuntimeLatest string `json:"runtimeLatest,omitempty"`
+	// RuntimeOutdated says this program carries a newer runtime than the
+	// one installed: policies or roles changed even if no field did.
+	RuntimeOutdated bool `json:"runtimeOutdated,omitempty"`
 	// SignIn is how Claude sessions sign in: "stored", "gateway",
 	// "federation", or "none" when nothing is configured.
 	SignIn string `json:"signIn"`
@@ -72,6 +81,11 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 		}
 	}
 	h.RuntimeMissing = runtimeinstall.MissingFields(ctx, c.Kube)
+	h.RuntimeLatest = runtimeinstall.Version()
+	if st, ok := runtimeinstall.ReadStamp(ctx, c.Kube); ok {
+		h.RuntimeVersion = st.Version
+		h.RuntimeOutdated = runtimeinstall.Outdated(st)
+	}
 
 	cfg, err := settings.Load(ctx, c.Kube.Client, c.Kube.Namespace)
 	if err != nil {

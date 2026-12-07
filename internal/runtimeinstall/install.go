@@ -133,7 +133,10 @@ func Apply(ctx context.Context, restCfg *rest.Config, namespace string) error {
 			return err
 		}
 	}
-	return nil
+	// Stamp last: the namespace apply above left no stamp (same field
+	// manager), so a run that stopped part-way reads as outdated.
+	nsObj.SetAnnotations(stampAnnotations(Version()))
+	return apply(ctx, dyn, mapper, nsObj, "")
 }
 
 func sortForApply(objs []*unstructured.Unstructured) {
