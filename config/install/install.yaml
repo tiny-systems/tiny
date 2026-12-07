@@ -96,3 +96,41 @@ metadata:
 spec:
   policyName: tiny-session-sleep
   validationActions: ["Deny"]
+---
+# A session's pod writes its Session's status (title, activity, usage, the
+# files it showed, the messages it sent). The Role grants sessions/status
+# for the namespace; this narrows it to the pod's own Session, so one
+# session can't rewrite another's status or send messages in its name.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-session-own-status
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions/status"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: tiny-session-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:') &&
+        request.userInfo.username.endsWith(':tiny-session')
+  validations:
+    # Pods are <session>-agent-<replicaset hash>-<suffix>.
+    - expression: >-
+        'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+        request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(p,
+          p.startsWith(request.name + '-agent-') &&
+          p.substring(size(request.name) + 7).matches('^[a-z0-9]+-[a-z0-9]+$'))
+      message: "a tiny session may only write its own status"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-session-own-status
+spec:
+  policyName: tiny-session-own-status
+  validationActions: ["Deny"]

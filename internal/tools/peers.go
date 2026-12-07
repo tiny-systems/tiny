@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -55,6 +56,8 @@ func (s *Server) sessionSend(ctx context.Context, _ *mcp.CallToolRequest, in Sen
 		return nil, SendOutput{}, fmt.Errorf("that's this session")
 	case text == "":
 		return nil, SendOutput{}, fmt.Errorf("text is empty")
+	case in.InReplyTo != "" && !peerIDPattern.MatchString(strings.TrimSpace(in.InReplyTo)):
+		return nil, SendOutput{}, fmt.Errorf("inReplyTo %q isn't a message id; use the id from the message you're answering", in.InReplyTo)
 	case len(text) > peerTextMax:
 		return nil, SendOutput{}, fmt.Errorf("text is %d bytes; the limit is %d. Put the long part in a file in the shared store or the repo and send its location", len(text), peerTextMax)
 	}
@@ -95,6 +98,9 @@ func (s *Server) sessionSend(ctx context.Context, _ *mcp.CallToolRequest, in Sen
 }
 
 var errRateLimited = fmt.Errorf("rate limited")
+
+// peerIDPattern is the schema's pattern for a message id.
+var peerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // ReplyInput names the message whose answer to wait for.
 type ReplyInput struct {

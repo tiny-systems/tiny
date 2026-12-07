@@ -404,12 +404,13 @@ spec:
                       type: string
                     id:
                       description: ID is unique among the sender's sent messages.
-                      minLength: 1
+                      pattern: ^[a-z0-9][a-z0-9-]{0,62}$
                       type: string
                     inReplyTo:
                       description: |-
                         InReplyTo is the ID of the recipient's message this answers, when it
                         is a reply.
+                      pattern: ^[a-z0-9][a-z0-9-]{0,62}$
                       type: string
                     text:
                       maxLength: 8000
@@ -417,7 +418,7 @@ spec:
                       type: string
                     to:
                       description: To is the recipient session's name.
-                      minLength: 1
+                      pattern: ^[a-z0-9][a-z0-9.-]{0,252}$
                       type: string
                   required:
                   - at

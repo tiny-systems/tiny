@@ -282,10 +282,10 @@ type SessionStatus struct {
 // PeerMessage is one message from a session to another.
 type PeerMessage struct {
 	// ID is unique among the sender's sent messages.
-	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]{0,62}$`
 	ID string `json:"id"`
 	// To is the recipient session's name.
-	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9.-]{0,252}$`
 	To string `json:"to"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=8000
@@ -293,6 +293,7 @@ type PeerMessage struct {
 	// InReplyTo is the ID of the recipient's message this answers, when it
 	// is a reply.
 	// +optional
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]{0,62}$`
 	InReplyTo string      `json:"inReplyTo,omitempty"`
 	At        metav1.Time `json:"at"`
 }
