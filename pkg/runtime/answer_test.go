@@ -101,6 +101,29 @@ func TestAnswersCarryVerifiedNames(t *testing.T) {
 	if err := answer(bob, "q-open", "bob"); err != nil {
 		t.Errorf("signing with your own name: %v", err)
 	}
+	// An answer stands once given: nobody rewrites it, keeping or
+	// changing the signature.
+	rewrite := func(c client.Client, name, ans, by string) error {
+		q := &agentsv1.Question{}
+		if err := c.Get(ctx, client.ObjectKey{Namespace: "bp", Name: name}, q); err != nil {
+			return err
+		}
+		q.Status.Answer = ans
+		if by != "" {
+			q.Status.AnsweredBy = by
+		}
+		return c.Status().Update(ctx, q)
+	}
+	if err := rewrite(anna, "q-open", "reject", ""); err == nil {
+		t.Error("anna rewrote bob's answer under his name")
+	}
+	if err := rewrite(bob, "q-open", "reject", ""); err == nil {
+		t.Error("an answer was changed after it was given")
+	}
+	newQ("q-unsigned", "group:reviewers")
+	if err := answer(bob, "q-unsigned", ""); err == nil {
+		t.Error("an unsigned answer got past spec.for")
+	}
 
 	newQ("q-for", "group:reviewers")
 	if err := answer(bob, "q-for", "bob"); err == nil || !strings.Contains(err.Error(), "someone else") {
@@ -124,5 +147,11 @@ func TestAnswersCarryVerifiedNames(t *testing.T) {
 	}
 	if err := seen(anna, "bob"); err == nil {
 		t.Error("marking seen for someone else accepted")
+	}
+	q := &agentsv1.Question{}
+	_ = bob.Get(ctx, client.ObjectKey{Namespace: "bp", Name: "q-seen"}, q)
+	q.Status.SeenBy = nil
+	if err := bob.Status().Update(ctx, q); err == nil {
+		t.Error("bob erased anna from seenBy")
 	}
 }
