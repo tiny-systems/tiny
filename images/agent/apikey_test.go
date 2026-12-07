@@ -26,6 +26,13 @@ func apiKeyScript(t *testing.T) string {
 	return s[start:end]
 }
 
+func write(t *testing.T, path, s string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func approveKey(t *testing.T, file, key string) {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", apiKeyScript(t)+"\napprove_api_key \"$1\"\n", "sh", file)
@@ -60,11 +67,11 @@ const testKey = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789-ABCDEFGHIJKLM
 // customApiKeyResponses.approved answer it in advance.
 func TestApproveAPIKeyOnAFreshConfig(t *testing.T) {
 	f := filepath.Join(t.TempDir(), ".claude.json")
-	os.WriteFile(f, []byte(`{
+	write(t, f, `{
   "hasCompletedOnboarding": true,
   "projects": {"/workspace": {"hasTrustDialogAccepted": true}}
 }
-`), 0o644)
+`)
 	approveKey(t, f, testKey)
 	if got := approved(t, f); len(got) != 1 || got[0] != testKey[len(testKey)-20:] {
 		t.Fatalf("approved %v", got)
@@ -95,7 +102,7 @@ func TestApproveAPIKeyJoinsAnExistingList(t *testing.T) {
 }`,
 	} {
 		f := filepath.Join(t.TempDir(), ".claude.json")
-		os.WriteFile(f, []byte(before), 0o644)
+		write(t, f, before)
 		approveKey(t, f, testKey)
 		got := approved(t, f)
 		found := false
@@ -112,7 +119,7 @@ func TestApproveAPIKeyJoinsAnExistingList(t *testing.T) {
 func TestApproveAPIKeyWithoutAKey(t *testing.T) {
 	f := filepath.Join(t.TempDir(), ".claude.json")
 	before := `{"hasCompletedOnboarding": true}`
-	os.WriteFile(f, []byte(before), 0o644)
+	write(t, f, before)
 	approveKey(t, f, "")
 	if read(t, f) != before {
 		t.Fatalf("changed: %s", read(t, f))
