@@ -1,0 +1,36 @@
+name: dispute
+title: Dispute
+description: Two assistants argue opposite sides of a question and a third judges.
+input: text
+lead:
+  agent: claude
+seats:
+  - role: for
+    count: 1
+    pick: [claude]
+  - role: against
+    count: 1
+    pick: [codex]
+  - role: judge
+    count: 1
+    pick: [gemini]
+steps:
+  - independent
+  - rebuttal: always
+verdict:
+  options: [for, against]
+decide:
+  quorum: 2
+ending: advice
+budget:
+  max_minutes: 30
+---
+For and against: make the strongest honest case for your side, with
+evidence from the repository or the text you were given. Vote for your own
+side. In the rebuttal, answer the other side's best point.
+
+Judge: weigh both cases on their evidence, not on who argued louder, and
+vote for the side that holds up. Your vote decides.
+
+Lead: send each advocate the other's case once, then finish with the
+judge's reasoning in a few sentences.

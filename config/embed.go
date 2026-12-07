@@ -8,3 +8,8 @@ import "embed"
 
 //go:embed crd/bases/*.yaml install/*.yaml
 var Manifests embed.FS
+
+// Playbooks is the built-in playbook library.
+//
+//go:embed playbooks/*.yaml
+var Playbooks embed.FS
