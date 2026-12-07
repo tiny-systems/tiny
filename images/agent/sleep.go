@@ -49,11 +49,12 @@ type sleepInput struct {
 	turn      string
 	pending   bool // inbox messages not typed in yet
 	schedules bool // schedules run on this pod's clock
+	runOpen   bool // a lead whose playbook run is still open stays up
 }
 
 // shouldSleep is the whole rule. last is the newest sign of life.
 func shouldSleep(now time.Time, in sleepInput, attached bool, last time.Time) bool {
-	if in.minutes <= 0 || in.turn != turnIdle || in.pending || in.schedules || attached {
+	if in.minutes <= 0 || in.turn != turnIdle || in.pending || in.schedules || in.runOpen || attached {
 		return false
 	}
 	return now.Sub(last) >= time.Duration(in.minutes)*time.Minute
