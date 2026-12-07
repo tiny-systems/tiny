@@ -67,14 +67,14 @@ Body.
 
 func TestValidateRejects(t *testing.T) {
 	cases := map[string]struct{ from, to, field string }{
-		"unknown agent":    {"pick: [claude, codex]", "pick: [claude, cursor]", "pick"},
-		"quorum too high":  {"quorum: 2", "quorum: 3", "quorum"},
-		"long deadline":    {"    pick: [claude, codex]\n", "    pick: [claude, codex]\n  - role: human\n    human: true\n    count: 1\n    deadline: 2h\n", "deadline"},
-		"too many seats":   {"count: 2", "count: 13", "seats"},
-		"one option":       {"options: [yes, no]", "options: [yes]", "options"},
-		"bad name":         {"name: t", "name: Review Panel", "name"},
-		"bad ending":       {"ending: advice", "ending: merge", "ending"},
-		"bad pick model":   {"pick: [claude, codex]", "pick: [claude, \"codex:\"]", "pick"},
+		"unknown agent":   {"pick: [claude, codex]", "pick: [claude, cursor]", "pick"},
+		"quorum too high": {"quorum: 2", "quorum: 3", "quorum"},
+		"long deadline":   {"    pick: [claude, codex]\n", "    pick: [claude, codex]\n  - role: human\n    human: true\n    count: 1\n    deadline: 2h\n", "deadline"},
+		"too many seats":  {"count: 2", "count: 13", "seats"},
+		"one option":      {"options: [yes, no]", "options: [yes]", "options"},
+		"bad name":        {"name: t", "name: Review Panel", "name"},
+		"bad ending":      {"ending: advice", "ending: merge", "ending"},
+		"bad pick model":  {"pick: [claude, codex]", "pick: [claude, \"codex:\"]", "pick"},
 	}
 	for name, c := range cases {
 		src := strings.Replace(base, c.from, c.to, 1)

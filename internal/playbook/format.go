@@ -169,12 +169,12 @@ func Parse(src []byte) (*Playbook, error) {
 }
 
 var (
-	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
-	modelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	agents   = []string{"claude", "codex", "gemini"}
-	forRe    = regexp.MustCompile(`^(group:)?[A-Za-z0-9@._:-]{1,253}$`)
-	roleRe   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
-	optionRe = regexp.MustCompile(`^[a-z0-9][a-z0-9 _-]{0,63}$`)
+	nameRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	modelRe    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	agentNames = []string{"claude", "codex", "gemini"}
+	forRe      = regexp.MustCompile(`^(group:)?[A-Za-z0-9@._:-]{1,253}$`)
+	roleRe     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+	optionRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9 _-]{0,63}$`)
 )
 
 // SplitPick turns "claude:opus" into ("claude", "opus").
@@ -185,7 +185,7 @@ func SplitPick(pick string) (agent, model string) {
 
 func validPick(pick string) bool {
 	agent, model := SplitPick(pick)
-	if !slices.Contains(agents, agent) {
+	if !slices.Contains(agentNames, agent) {
 		return false
 	}
 	return !strings.Contains(pick, ":") || modelRe.MatchString(model)
