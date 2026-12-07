@@ -158,6 +158,13 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
   plans, then asks to start specialists in the right toolchain with the
   right cpu/memory. You approve each spawn from the fleet screen; children
   render under their parent.
+- **Playbooks: several assistants decide, code counts.** `tiny playbook run
+  review-panel owner/repo#212` starts four reviewers on different
+  assistants (plus a teammate seat, if you like), each voting on its own;
+  the decision is the option with a quorum of votes, counted by your
+  client from each seat's own vote. One approval per run; seats can't
+  change anything outside their workspace and stop when the run ends. See
+  [playbooks](https://tinysystems.dev/docs/playbooks/).
 - **Sessions share a namespace, on purpose.** A sandbox exists to keep
   agents away from each other; these can reach each other when you want
   them to. One session drops a file in the artifact store and another
@@ -248,7 +255,8 @@ replacement mounts the same workspace and resumes the transcript.
   Deployment: the agent in a detachable tmux plus a small **tiny-mcp**
   sidecar on localhost — the agent's toolbox (`ask_human`, `set_title`,
   `show_user`, `session_list`, `session_create`, `session_send`, `await_reply`,
-  `expose_port`, `enable_store`). Sessions of different agents can message
+  `playbook_run`, `submit_verdict`, `run_status`, `run_finish`,
+  `playbook_add_seats`, `expose_port`, `enable_store`). Sessions of different agents can message
   each other; see [spawning](https://tinysystems.dev/docs/spawning/).
   Kubernetes itself resurrects dead pods — kill one mid-task and the
   replacement resumes the transcript; that is stock ReplicaSet behavior,
@@ -326,6 +334,7 @@ transcript resumes.
 | `tiny pull <session> [dir]` | bring a session's workspace back to this machine |
 | `tiny shell <session>` | shell on a session's workspace — finished sessions too |
 | `tiny questions` | every decision waiting on a human; `--json` for event sources, `--all` to include idle nudges |
+| `tiny playbook run review-panel owner/repo#212` | several assistants review a PR on their own; the votes decide by quorum (`tiny playbook status` to follow) |
 | `tiny gateway on` | keep the Claude credential in the egress proxy; agent pods hold a placeholder (`tiny federation` stores none, for API billing). A Gemini API key is kept there without asking whenever the allow-list is on |
 | `tiny egress denied` | hosts agents tried to reach and were refused by the allow-list; `tiny egress allow <host>` widens it |
 | `tiny new --agent gemini …` on an older allow-list | names the hosts the agent needs that the list refuses and asks before adding them (`--yes` adds them); declined, nothing starts |
