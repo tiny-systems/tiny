@@ -101,7 +101,11 @@ func (s *Server) sessionCreate(ctx context.Context, _ *mcp.CallToolRequest, in C
 	default:
 		return nil, CreateOutput{}, fmt.Errorf("agent %q: say claude, codex or gemini", in.Agent)
 	}
-	if me, err := s.self(ctx); err == nil && isSeat(me) {
+	me, err := s.self(ctx)
+	if err != nil {
+		return nil, CreateOutput{}, err
+	}
+	if isSeat(me) {
 		return nil, CreateOutput{}, fmt.Errorf("seats in a playbook run can't start sessions; report what you need in your verdict")
 	}
 	asker := s.sessionFor(ctx)

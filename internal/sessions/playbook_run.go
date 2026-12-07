@@ -35,6 +35,7 @@ type RunOpts struct {
 type RunPlan struct {
 	Playbook     *playbook.Playbook
 	Source       []byte
+	Input        string // as checked: a PR in owner/repo#N form
 	Summary      string
 	MemoryNeeded resource.Quantity
 }
@@ -71,9 +72,11 @@ func (s *Store) PlanRun(ctx context.Context, o RunOpts) (*RunPlan, error) {
 	}
 	switch p.Input {
 	case playbook.InputPR:
-		if _, err := ParsePR(o.Input); err != nil {
+		pr, err := ParsePR(o.Input)
+		if err != nil {
 			return nil, err
 		}
+		o.Input = pr.String() // the PR as tiny reads it, never extra text
 	default:
 		if strings.TrimSpace(o.Input) == "" {
 			return nil, fmt.Errorf("playbook %s needs a question or text to work on", p.Name)
@@ -100,15 +103,22 @@ func (s *Store) PlanRun(ctx context.Context, o RunOpts) (*RunPlan, error) {
 		need.Add(mem)
 	}
 	free, err := s.FreeMemory(ctx)
+	checked := err == nil
+	if apierrors.IsForbidden(err) {
+		err = nil // a teammate whose access stops at the namespace can't see nodes
+	}
 	if err != nil {
 		return nil, err
 	}
-	if need.Cmp(free) > 0 {
+	if checked && need.Cmp(free) > 0 {
 		return nil, fmt.Errorf("this run needs %s and the greenhouse has %s free; try --seats %d or a smaller seat_memory",
 			gib(need), gib(free), max(1, int(free.Value()/mem.Value())-1))
 	}
 	summary := playbook.Describe(p, o.Input) + fmt.Sprintf(", %s of memory.", gib(need))
-	return &RunPlan{Playbook: p, Source: src, Summary: summary, MemoryNeeded: need}, nil
+	if !checked {
+		summary = playbook.Describe(p, o.Input) + fmt.Sprintf(", %s of memory (memory not checked: you can't see the cluster's nodes).", gib(need))
+	}
+	return &RunPlan{Playbook: p, Source: src, Input: o.Input, Summary: summary, MemoryNeeded: need}, nil
 }
 
 // agentReady refuses an assistant the greenhouse can't run. Claude and
@@ -206,6 +216,9 @@ func (s *Store) rollback(created []client.Object) {
 // the run's id. On any failure everything already created is deleted.
 func (s *Store) StartRun(ctx context.Context, plan *RunPlan, input string) (lead string, err error) {
 	p := plan.Playbook
+	if plan.Input != "" {
+		input = plan.Input
+	}
 	dir, base, number, err := s.fetchInput(ctx, p, input)
 	if err != nil {
 		return "", err
@@ -226,10 +239,12 @@ func (s *Store) StartRun(ctx context.Context, plan *RunPlan, input string) (lead
 	se, err := s.Create(ctx, CreateOpts{Agent: leadAgent, Model: leadModel, Memory: p.Budget.SeatMemory,
 		Task: playbook.LeadBrief(p, *run, base, number), Playbook: run,
 		Labels: map[string]string{playbook.RoleLabel: playbook.RoleLead}})
+	if se != nil {
+		b.created = append(b.created, se)
+	}
 	if err != nil {
 		return "", fmt.Errorf("start the lead: %w", err)
 	}
-	b.created = append(b.created, se)
 	b.lead = se.Name
 	for _, sl := range p.AgentSlots() {
 		seat, err := s.createSeat(ctx, b, sl)
@@ -268,10 +283,12 @@ func (s *Store) createSeat(ctx context.Context, b *runBuild, sl playbook.Slot) (
 		Labels: map[string]string{playbook.RunLabel: b.lead, playbook.RoleLabel: playbook.RoleSeat,
 			playbook.RunLeadLabel: b.lead, playbook.ParentLabel: b.lead},
 		Annotations: map[string]string{playbook.SeatRoleAnnotation: sl.Role}})
+	if se != nil {
+		b.created = append(b.created, se)
+	}
 	if err != nil {
 		return seat, fmt.Errorf("start a %s seat (%s): %w", sl.Role, playbook.DisplayName(sl.Pick), err)
 	}
-	b.created = append(b.created, se)
 	seat.Name = se.Name
 	return seat, nil
 }
@@ -455,6 +472,17 @@ func (s *Store) commentToPost(ctx context.Context, lead string) (PR, string, err
 	if body == "" {
 		return PR{}, "", fmt.Errorf("run %s proposed no comment", lead)
 	}
+	// The lead's words go out under the person's name only when its
+	// recorded decision is the one the votes give.
+	tally, _, err := s.RunTally(ctx, lead)
+	if err != nil {
+		return PR{}, "", err
+	}
+	if se.Status.Run.Decision != tally.Decision {
+		return PR{}, "", fmt.Errorf("run %s's recorded decision %q doesn't match the votes (%s); not posting its comment",
+			lead, se.Status.Run.Decision, orDefault(tally.Decision, "no decision"))
+	}
+	body = fmt.Sprintf("%s\n\n(votes: %s, quorum %d)", body, voteLine(tally), tally.Quorum)
 	pr, err := ParsePR(se.Spec.Playbook.Input)
 	return pr, body, err
 }
@@ -551,4 +579,20 @@ func (s *Store) runAction(ctx context.Context, q *agentsv1.Question) (result str
 		return out, true, err
 	}
 	return "", false, nil
+}
+
+func voteLine(t playbook.Tally) string {
+	keys := make([]string, 0, len(t.Votes))
+	for k := range t.Votes {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s %d", k, t.Votes[k]))
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, ", ")
 }

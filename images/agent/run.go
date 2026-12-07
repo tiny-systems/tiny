@@ -93,6 +93,12 @@ func readRun(api *kubeAPI, self runDoc) (runInfo, bool) {
 	return runInfo{}, false
 }
 
+// runKeepsAwake: a session whose run is open doesn't idle-sleep, so the
+// lead's rebuttal reaches its seats and the lead itself stays up.
+func runKeepsAwake(r runInfo, inRun bool, now time.Time) bool {
+	return inRun && !runOver(r, now)
+}
+
 func runOver(r runInfo, now time.Time) bool {
 	return r.LeadGone || r.Outcome != "" || (!r.Deadline.IsZero() && !now.Before(r.Deadline))
 }

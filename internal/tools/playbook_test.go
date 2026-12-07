@@ -231,3 +231,44 @@ func TestAddSeatsParksQuestion(t *testing.T) {
 		t.Fatalf("questions %+v", qs.Items)
 	}
 }
+
+// The lead's roster is written last; until then its run tools wait.
+func TestLeadWaitsForRoster(t *testing.T) {
+	s := runServer(t, councilLead, 3, 0)
+	ctx := context.Background()
+	l := session(t, s, councilLead)
+	delete(l.Labels, playbook.RunLabel)
+	if err := s.Client.Update(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.runStatus(ctx, nil, RunStatusInput{}); err == nil || !strings.Contains(err.Error(), "still being set up") {
+		t.Errorf("run_status: %v", err)
+	}
+	if _, _, err := s.runFinish(ctx, nil, FinishInput{Summary: "done"}); err == nil || !strings.Contains(err.Error(), "still being set up") {
+		t.Errorf("run_finish: %v", err)
+	}
+}
+
+func TestVerdictOncePerRound(t *testing.T) {
+	s := runServer(t, "s-0", 3, 1)
+	ctx := context.Background()
+	if _, _, err := s.submitVerdict(ctx, nil, VerdictInput{Decision: "yes", Confidence: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.submitVerdict(ctx, nil, VerdictInput{Decision: "no", Confidence: 60}); err == nil || !strings.Contains(err.Error(), "already voted in this round") {
+		t.Errorf("second vote in round 0: %v", err)
+	}
+	lead := session(t, s, councilLead)
+	lead.Status.Run = &tinyv1.RunState{Round: 1}
+	_ = s.Client.Status().Update(ctx, lead)
+	if _, _, err := s.submitVerdict(ctx, nil, VerdictInput{Decision: "no", Confidence: 60}); err != nil {
+		t.Errorf("revision after the rebuttal: %v", err)
+	}
+}
+
+func TestSpawnRefusedWhenSessionUnknown(t *testing.T) {
+	s := runServer(t, "s-missing", 1, 0)
+	if _, _, err := s.sessionCreate(context.Background(), nil, CreateInput{Task: "x"}); err == nil {
+		t.Error("a session tiny can't read was allowed to spawn")
+	}
+}

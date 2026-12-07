@@ -41,6 +41,18 @@ func isLead(se *agentsv1.Session) bool {
 	return se.Labels[playbook.RoleLabel] == playbook.RoleLead && se.Spec.Playbook != nil
 }
 
+// leadReady refuses a lead whose run is still being set up: the client
+// writes the roster and the run label last, after every seat started.
+func leadReady(se *agentsv1.Session, what string) error {
+	if !isLead(se) {
+		return fmt.Errorf("only the lead of a playbook run can %s", what)
+	}
+	if se.Labels[playbook.RunLabel] != se.Name {
+		return fmt.Errorf("the run is still being set up (its seats are starting); try again in a minute")
+	}
+	return nil
+}
+
 // leadOf reads a seat's lead and its playbook.
 func (s *Server) leadOf(ctx context.Context, seat *agentsv1.Session) (*agentsv1.Session, *playbook.Playbook, error) {
 	name := seat.Labels[playbook.RunLeadLabel]
@@ -102,6 +114,9 @@ func (s *Server) submitVerdict(ctx context.Context, _ *mcp.CallToolRequest, in V
 	v := &agentsv1.Verdict{Decision: decision, Confidence: in.Confidence, At: metav1.Now()}
 	if lead.Status.Run != nil {
 		v.Round = lead.Status.Run.Round
+	}
+	if old := me.Status.Verdict; old != nil && old.Round >= v.Round {
+		return nil, VerdictOutput{}, fmt.Errorf("you already voted in this round (%s); you can revise after your lead sends the other side's points", old.Decision)
 	}
 	for _, f := range in.Findings {
 		problem := clip(strings.TrimSpace(stripControlKeepNewlines(f.Problem)), 2000)
@@ -186,8 +201,8 @@ func (s *Server) runStatus(ctx context.Context, _ *mcp.CallToolRequest, _ RunSta
 	if err != nil {
 		return nil, RunStatusOutput{}, err
 	}
-	if !isLead(me) {
-		return nil, RunStatusOutput{}, fmt.Errorf("only the lead of a playbook run can read its tally")
+	if err := leadReady(me, "read its tally"); err != nil {
+		return nil, RunStatusOutput{}, err
 	}
 	t, _, err := s.countRun(ctx, me)
 	if err != nil {
@@ -243,8 +258,8 @@ func (s *Server) runFinish(ctx context.Context, _ *mcp.CallToolRequest, in Finis
 	if err != nil {
 		return nil, FinishOutput{}, err
 	}
-	if !isLead(me) {
-		return nil, FinishOutput{}, fmt.Errorf("only the lead of a playbook run can finish it")
+	if err := leadReady(me, "finish it"); err != nil {
+		return nil, FinishOutput{}, err
 	}
 	if me.Status.Run != nil && me.Status.Run.Outcome != "" {
 		return nil, FinishOutput{}, fmt.Errorf("the run already ended (%s)", me.Status.Run.Outcome)
@@ -349,8 +364,8 @@ func (s *Server) playbookAddSeats(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, PlaybookRunOutput{}, err
 	}
-	if !isLead(me) {
-		return nil, PlaybookRunOutput{}, fmt.Errorf("only the lead of a playbook run can ask for more seats")
+	if err := leadReady(me, "ask for more seats"); err != nil {
+		return nil, PlaybookRunOutput{}, err
 	}
 	if playbook.RunOver(me, time.Now()) {
 		return nil, PlaybookRunOutput{}, fmt.Errorf("the run is over")

@@ -202,6 +202,59 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  result:
+                    description: |-
+                      Result is the final count, written by the client that cleans the run
+                      up before it deletes the seats and their questions.
+                    properties:
+                      at:
+                        format: date-time
+                        type: string
+                      decided:
+                        type: boolean
+                      decision:
+                        maxLength: 64
+                        type: string
+                      seats:
+                        items:
+                          description: SeatOutcome is one seat in a kept result.
+                          properties:
+                            agent:
+                              type: string
+                            by:
+                              type: string
+                            confidence:
+                              format: int32
+                              type: integer
+                            decision:
+                              type: string
+                            human:
+                              type: boolean
+                            model:
+                              type: string
+                            name:
+                              type: string
+                            role:
+                              type: string
+                            state:
+                              type: string
+                            weight:
+                              format: int32
+                              type: integer
+                          required:
+                          - name
+                          - state
+                          type: object
+                        maxItems: 12
+                        type: array
+                      votes:
+                        additionalProperties:
+                          format: int32
+                          type: integer
+                        type: object
+                    required:
+                    - at
+                    type: object
                   rounds:
                     description: Rounds of rebuttal the playbook allows.
                     format: int32
@@ -639,6 +692,8 @@ spec:
                     description: Round the verdict answers; a revision replaces the
                       earlier one.
                     format: int32
+                    maximum: 3
+                    minimum: 0
                     type: integer
                 required:
                 - at

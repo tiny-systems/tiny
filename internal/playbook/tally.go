@@ -4,6 +4,8 @@ import (
 	"slices"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 )
 
@@ -167,4 +169,27 @@ func humanSeat(r *SeatResult, seat agentsv1.RunSeat, q *agentsv1.Question, optio
 	default:
 		r.State = Voted
 	}
+}
+
+// Snapshot keeps a tally for after the seats are gone (findings aren't kept).
+func Snapshot(t Tally, at time.Time) *agentsv1.RunResult {
+	r := &agentsv1.RunResult{Votes: t.Votes, Decided: t.Decided, Decision: t.Decision, At: metav1.NewTime(at)}
+	for _, s := range t.Seats {
+		r.Seats = append(r.Seats, agentsv1.SeatOutcome{Name: s.Name, Role: s.Role, Agent: s.Agent, Model: s.Model, Human: s.Human,
+			State: string(s.State), Decision: s.Decision, Confidence: s.Confidence, Weight: s.Weight, By: s.By})
+	}
+	return r
+}
+
+// FromSnapshot is a kept result as a tally.
+func FromSnapshot(r *agentsv1.RunResult, quorum int32) Tally {
+	t := Tally{Votes: r.Votes, Decided: r.Decided, Decision: r.Decision, Quorum: quorum}
+	if t.Votes == nil {
+		t.Votes = map[string]int32{}
+	}
+	for _, s := range r.Seats {
+		t.Seats = append(t.Seats, SeatResult{Name: s.Name, Role: s.Role, Agent: s.Agent, Model: s.Model, Human: s.Human,
+			State: SeatState(s.State), Decision: s.Decision, Confidence: s.Confidence, Weight: s.Weight, By: s.By})
+	}
+	return t
 }

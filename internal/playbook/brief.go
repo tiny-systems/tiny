@@ -132,9 +132,22 @@ func Describe(p *Playbook, input string) string {
 	switch humans := p.TotalSeats() - len(slots); humans {
 	case 0:
 	case 1:
-		out += " and 1 teammate seat"
+		out += " and 1 teammate seat" + forLine(p)
 	default:
-		out += fmt.Sprintf(" and %d teammate seats", humans)
+		out += fmt.Sprintf(" and %d teammate seats", humans) + forLine(p)
 	}
-	return out + fmt.Sprintf(", up to %d minutes", p.Budget.MaxMinutes)
+	return out + fmt.Sprintf(", quorum %d, up to %d minutes", p.Decide.Quorum, p.Budget.MaxMinutes)
+}
+
+func forLine(p *Playbook) string {
+	var who []string
+	for _, g := range p.Seats {
+		if g.Human {
+			who = append(who, g.For...)
+		}
+	}
+	if len(who) == 0 {
+		return " for anyone with access"
+	}
+	return " for " + strings.Join(who, ", ")
 }

@@ -344,6 +344,47 @@ type PlaybookRun struct {
 	// +kubebuilder:validation:MaxItems=12
 	// +optional
 	Seats []RunSeat `json:"seats,omitempty"`
+	// Result is the final count, written by the client that cleans the run
+	// up before it deletes the seats and their questions.
+	// +optional
+	Result *RunResult `json:"result,omitempty"`
+}
+
+// RunResult is a finished run's count, kept after its seats are gone.
+type RunResult struct {
+	// +optional
+	Votes map[string]int32 `json:"votes,omitempty"`
+	// +optional
+	Decided bool `json:"decided,omitempty"`
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Decision string `json:"decision,omitempty"`
+	// +kubebuilder:validation:MaxItems=12
+	// +optional
+	Seats []SeatOutcome `json:"seats,omitempty"`
+	At    metav1.Time   `json:"at"`
+}
+
+// SeatOutcome is one seat in a kept result.
+type SeatOutcome struct {
+	Name string `json:"name"`
+	// +optional
+	Role string `json:"role,omitempty"`
+	// +optional
+	Agent string `json:"agent,omitempty"`
+	// +optional
+	Model string `json:"model,omitempty"`
+	// +optional
+	Human bool   `json:"human,omitempty"`
+	State string `json:"state"`
+	// +optional
+	Decision string `json:"decision,omitempty"`
+	// +optional
+	Confidence int32 `json:"confidence,omitempty"`
+	// +optional
+	Weight int32 `json:"weight,omitempty"`
+	// +optional
+	By string `json:"by,omitempty"`
 }
 
 // RunSeat is one vote in a run: an agent session or a teammate's question.
@@ -387,6 +428,8 @@ type Verdict struct {
 	// +optional
 	Findings []Finding `json:"findings,omitempty"`
 	// Round the verdict answers; a revision replaces the earlier one.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=3
 	// +optional
 	Round int32       `json:"round,omitempty"`
 	At    metav1.Time `json:"at"`

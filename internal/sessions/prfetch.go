@@ -45,7 +45,13 @@ var cloneURL = func(pr PR) string { return "https://github.com/" + pr.Owner + "/
 // gitEnv keeps git from ever waiting for a password: a run starts from an
 // approval card, often with nobody at a terminal.
 func gitEnv() []string {
-	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	// A git config that rewrites https to ssh would ask for a passphrase
+	// or a host key on the terminal; BatchMode refuses instead.
+	if os.Getenv("GIT_SSH_COMMAND") == "" {
+		env = append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	}
+	return env
 }
 
 // fetchPR is FetchPR, replaceable in tests that don't need git.
@@ -67,7 +73,7 @@ func FetchPR(ctx context.Context, pr PR, dir string) (string, error) {
 		}
 		return strings.TrimSpace(out.String()), nil
 	}
-	if _, err := run("clone", "-q", "--filter=blob:none", "--no-checkout", cloneURL(pr), dir); err != nil {
+	if _, err := run("-c", "credential.interactive=never", "clone", "-q", "--filter=blob:none", "--no-checkout", cloneURL(pr), dir); err != nil {
 		return "", err
 	}
 	branch := fmt.Sprintf("tiny-pr-%d", pr.Number)

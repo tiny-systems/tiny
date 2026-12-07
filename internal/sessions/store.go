@@ -385,29 +385,46 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	if !id.Matches(q.Spec.For) {
 		return fmt.Errorf("this question is for %s; you're signed in as %s", strings.Join(q.Spec.For, ", "), id.Username)
 	}
+	if q.Answered() {
+		return fmt.Errorf("question %s was already answered (%q by %s)", q.Name, q.Status.Answer, orDefault(q.Status.AnsweredBy, "someone"))
+	}
+	// Claim the card first: once the answer is on it, no other client can
+	// answer it, so an action runs once however many people press allow.
 	now := metav1.Now()
 	q.Status.Answer = answer
 	q.Status.AnsweredAt = &now
 	q.Status.AnsweredBy = id.Username
+	if err := s.Kube.Client.Status().Update(ctx, q); err != nil {
+		if apierrors.IsConflict(err) {
+			return fmt.Errorf("question %s was answered by someone else just now", q.Name)
+		}
+		return err
+	}
+	// The action and its record outlive the caller's deadline (a screen's
+	// few seconds, a run's PR fetch): an action half done and never
+	// recorded would leave the agent waiting forever.
+	bg := context.WithoutCancel(ctx)
 	if q.Spec.Action != nil && !q.Status.ActionDone {
+		result := "denied"
 		if agentsv1.AllowsAction(answer) {
-			result, handled, err := s.runAction(ctx, q)
+			actx, cancel := context.WithTimeout(bg, 30*time.Minute)
+			var handled bool
+			var err error
+			result, handled, err = s.runAction(actx, q)
 			if !handled {
-				result, err = actions.Execute(ctx, s.Kube.Client, q)
+				result, err = actions.Execute(actx, s.Kube.Client, q)
 			}
+			cancel()
 			if err != nil {
 				// The agent must hear the failure, not wait forever.
 				result = "action failed: " + err.Error()
 			}
-			q.Status.Result = result
-		} else {
-			q.Status.Result = "denied"
 		}
-		q.Status.ActionDone = true
+		if err := s.recordResult(bg, q, result); err != nil {
+			return fmt.Errorf("the action ran but its result couldn't be recorded: %w", err)
+		}
 	}
-	if err := s.Kube.Client.Status().Update(ctx, q); err != nil {
-		return err
-	}
+	ctx = bg
 	// The blocked tool call that raised this card may be long dead (pod
 	// replaced, MCP client gave up) — an answer delivered only through it
 	// can vanish silently. The inbox is the durable second copy: the agent
@@ -423,6 +440,27 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 		_ = s.SendText(ctx, session, msg) // best effort; the card itself is resolved
 	}
 	return nil
+}
+
+// recordResult writes an answered question's result, once.
+func (s *Store) recordResult(ctx context.Context, q *agentsv1.Question, result string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cur := &agentsv1.Question{}
+		if err := s.Kube.Client.Get(ctx, client.ObjectKeyFromObject(q), cur); err != nil {
+			return err
+		}
+		if cur.Status.ActionDone {
+			return nil
+		}
+		cur.Status.Result, cur.Status.ActionDone = result, true
+		if err := s.Kube.Client.Status().Update(ctx, cur); err != nil {
+			return err
+		}
+		q.Status = cur.Status
+		return nil
+	})
 }
 
 // firstLine trims a question to something an inbox line can carry.
@@ -544,7 +582,9 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	// No manager exists: the creator materialises the workload, and the
 	// ownerRef ties its lifetime to the Session CR.
 	if err := workload.Ensure(ctx, s.Kube.Client, se); err != nil {
-		return nil, fmt.Errorf("session created but workload failed: %w", err)
+		// The Session exists: hand it back with the error so a caller
+		// that rolls back (a playbook run) can delete it.
+		return se, fmt.Errorf("session created but workload failed: %w", err)
 	}
 	return se, nil
 }

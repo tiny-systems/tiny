@@ -136,3 +136,15 @@ func TestFinishedLeadStaysUp(t *testing.T) {
 		t.Fatalf("a finished lead stopped itself: %v", f.patches)
 	}
 }
+
+// Seats stay up while their run is open, so the lead's rebuttal reaches
+// them; a lead too.
+func TestRunKeepsAwake(t *testing.T) {
+	open := runInfo{Role: roleSeat, Deadline: runStart.Add(30 * time.Minute)}
+	if !runKeepsAwake(open, true, runStart.Add(time.Minute)) {
+		t.Error("a seat in an open run may idle-sleep")
+	}
+	if runKeepsAwake(open, true, runStart.Add(31*time.Minute)) || runKeepsAwake(open, false, runStart) {
+		t.Error("kept awake outside an open run")
+	}
+}

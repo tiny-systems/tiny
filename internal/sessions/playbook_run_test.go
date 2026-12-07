@@ -85,7 +85,7 @@ func TestPlanRunSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Run review-panel on PR o/r#212: 4 agents (Claude Opus, Codex, Gemini, Claude Sonnet) and 1 teammate seat, up to 150 minutes, 5 GiB of memory."
+	want := "Run review-panel on PR o/r#212: 4 agents (Claude Opus, Codex, Gemini, Claude Sonnet) and 1 teammate seat for anyone with access, quorum 3, up to 150 minutes, 5 GiB of memory."
 	if p.Summary != want {
 		t.Errorf("summary\n got %q\nwant %q", p.Summary, want)
 	}

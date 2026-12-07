@@ -794,7 +794,7 @@ func deliverInbox() {
 		turn:      session.Status.Turn,
 		pending:   pending,
 		schedules: activeSchedules(session.Spec.Schedules),
-		runOpen:   inRun && run.Role == roleLead && !runOver(run, time.Now()),
+		runOpen:   runKeepsAwake(run, inRun, time.Now()),
 	})
 	wait := deliver(tmux, inbox, session.Spec.Schedules, delivered, session.Status.Turn)
 	recordWait(api, wait)

@@ -133,6 +133,14 @@ spec:
         !has(oldObject.status.run.outcome) || oldObject.status.run.outcome == '' ||
         (has(object.status) && has(object.status.run) && object.status.run == oldObject.status.run)
       message: "a finished playbook run can't be changed"
+    # A seat's vote changes only in a later round (after a rebuttal).
+    - expression: >-
+        !has(oldObject.status) || !has(oldObject.status.verdict) ||
+        (has(object.status) && has(object.status.verdict) &&
+          (object.status.verdict == oldObject.status.verdict ||
+           (has(object.status.verdict.round) ? object.status.verdict.round : 0) >
+           (has(oldObject.status.verdict.round) ? oldObject.status.verdict.round : 0)))
+      message: "a seat's vote can be revised only in a later round"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -177,7 +185,8 @@ spec:
 ---
 # Answers carry a verified name. An answer is written once, signed with
 # the answering user's own username (so a playbook run shows who really
-# voted), and never rewritten; an addressed question (spec.for) takes
+# voted), and never rewritten; its action's result is recorded once, by
+# the same person, after the action ran; an addressed question (spec.for) takes
 # answers only from the people or groups it names; seenBy only grows, and
 # a client adds only its own person to it. Applies to every writer:
 # sessions can't write question status at all.
@@ -223,9 +232,15 @@ spec:
   validations:
     - expression: >-
         variables.oldAnswer == '' ||
-        (variables.newAnswer == variables.oldAnswer && variables.newBy == variables.oldBy && variables.newAt == variables.oldAt &&
-         variables.newResult == variables.oldResult && variables.newDone == variables.oldDone)
+        (variables.newAnswer == variables.oldAnswer && variables.newBy == variables.oldBy && variables.newAt == variables.oldAt)
       message: "an answer can't be changed once given"
+    # The answerer claims the card with its answer, carries out the action,
+    # then records the result: once, and nobody else.
+    - expression: >-
+        (variables.newResult == variables.oldResult && variables.newDone == variables.oldDone) ||
+        (variables.oldAnswer != '' && !variables.oldDone && variables.oldResult == '' &&
+         variables.oldBy == request.userInfo.username)
+      message: "only the person who answered records the action's result, once"
     - expression: >-
         variables.answering || variables.newBy == variables.oldBy
       message: "an answer's signature can't be changed"
