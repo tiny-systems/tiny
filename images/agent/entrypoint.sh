@@ -137,6 +137,34 @@ if [ ! -f "$CLAUDE_CONFIG_DIR/.claude.json" ]; then
 JSON
 fi
 
+# --- api key approval ---
+# Claude Code started interactively with ANTHROPIC_API_KEY set first asks
+# "Do you want to use this API key?" and waits for an answer, which nobody
+# gives in a session: the pod idles until it times out. Its answer lives in
+# .claude.json as the key's last 20 characters in
+# customApiKeyResponses.approved, so put them there first. A subscription
+# token is never asked about.
+approve_api_key() {
+  f="$1"
+  { [ -n "${ANTHROPIC_API_KEY:-}" ] && [ -f "$f" ]; } || return 0
+  k="$ANTHROPIC_API_KEY"
+  while [ "${#k}" -gt 20 ]; do k="${k#?}"; done
+  # Only key characters go into the JSON.
+  case "$k" in *[!A-Za-z0-9_-]*) return 0 ;; esac
+  grep -q "\"$k\"" "$f" && return 0
+  # JSON strings hold no raw newline, so the file joins onto one line
+  # safely; claude rewrites it in its own layout anyway.
+  if grep -q '"customApiKeyResponses"' "$f"; then
+    tr -d '\n' < "$f" | sed -e "s/\"approved\"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]/\"approved\": [\"$k\"]/" -e t \
+      -e "s/\"approved\"[[:space:]]*:[[:space:]]*\[/\"approved\": [\"$k\", /" > "$f.tmp"
+  else
+    tr -d '\n' < "$f" | sed -e "s/{/{\"customApiKeyResponses\": {\"approved\": [\"$k\"], \"rejected\": []}, /" > "$f.tmp"
+  fi
+  mv "$f.tmp" "$f"
+}
+# --- end api key approval ---
+approve_api_key "$CLAUDE_CONFIG_DIR/.claude.json"
+
 # The attention hooks — the safety net when the model asks in the shell
 # instead of calling ask_human. StopFailure is a turn that ended on an API
 # error: without it the helper sat on "Working" forever. UserPromptSubmit
