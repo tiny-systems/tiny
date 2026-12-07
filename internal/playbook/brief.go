@@ -118,3 +118,23 @@ func LeadBrief(p *Playbook, run agentsv1.PlaybookRun, base string, prNumber int)
 	fmt.Fprintf(&b, "The run stops %d minutes after it started.\n", run.MaxMinutes)
 	return b.String()
 }
+
+// Describe is the approval line for a run, without the greenhouse's
+// numbers: "Run review-panel on PR o/r#212: 4 agents (Claude Opus, …) and
+// 1 teammate seat, up to 150 minutes".
+func Describe(p *Playbook, input string) string {
+	slots := p.AgentSlots()
+	names := make([]string, len(slots))
+	for i, sl := range slots {
+		names[i] = DisplayName(sl.Pick)
+	}
+	out := fmt.Sprintf("Run %s on %s: %d agents (%s)", p.Name, InputLine(p.Input, input), len(slots), strings.Join(names, ", "))
+	switch humans := p.TotalSeats() - len(slots); humans {
+	case 0:
+	case 1:
+		out += " and 1 teammate seat"
+	default:
+		out += fmt.Sprintf(" and %d teammate seats", humans)
+	}
+	return out + fmt.Sprintf(", up to %d minutes", p.Budget.MaxMinutes)
+}

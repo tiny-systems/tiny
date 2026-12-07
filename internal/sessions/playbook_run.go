@@ -84,13 +84,10 @@ func (s *Store) PlanRun(ctx context.Context, o RunOpts) (*RunPlan, error) {
 	}
 	slots := p.AgentSlots()
 	agents := []string{p.Lead.Agent}
-	var names []string
 	for _, sl := range slots {
-		a, _ := playbook.SplitPick(sl.Pick)
-		if !slices.Contains(agents, a) {
+		if a, _ := playbook.SplitPick(sl.Pick); !slices.Contains(agents, a) {
 			agents = append(agents, a)
 		}
-		names = append(names, playbook.DisplayName(sl.Pick))
 	}
 	for _, a := range agents {
 		if err := s.agentReady(ctx, a); err != nil {
@@ -110,16 +107,7 @@ func (s *Store) PlanRun(ctx context.Context, o RunOpts) (*RunPlan, error) {
 		return nil, fmt.Errorf("this run needs %s and the greenhouse has %s free; try --seats %d or a smaller seat_memory",
 			gib(need), gib(free), max(1, int(free.Value()/mem.Value())-1))
 	}
-	humans := p.TotalSeats() - len(slots)
-	summary := fmt.Sprintf("Run %s on %s: %d agents (%s)", p.Name, playbook.InputLine(p.Input, o.Input), len(slots), strings.Join(names, ", "))
-	switch humans {
-	case 0:
-	case 1:
-		summary += " and 1 teammate seat"
-	default:
-		summary += fmt.Sprintf(" and %d teammate seats", humans)
-	}
-	summary += fmt.Sprintf(", up to %d minutes, %s of memory.", p.Budget.MaxMinutes, gib(need))
+	summary := playbook.Describe(p, o.Input) + fmt.Sprintf(", %s of memory.", gib(need))
 	return &RunPlan{Playbook: p, Source: src, Summary: summary, MemoryNeeded: need}, nil
 }
 
@@ -377,12 +365,9 @@ func RunOver(lead *agentsv1.Session, now time.Time) bool {
 // AddSeats adds agent seats to a running run, after the person approved
 // the lead's request.
 func (s *Store) AddSeats(ctx context.Context, lead string, n int, reason string) (_ []string, err error) {
-	se := &agentsv1.Session{}
-	if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: lead}, se); err != nil {
+	se, _, err := s.leadRun(ctx, lead)
+	if err != nil {
 		return nil, err
-	}
-	if se.Spec.Playbook == nil {
-		return nil, fmt.Errorf("session %s isn't leading a run", lead)
 	}
 	if playbook.RunOver(se, time.Now()) {
 		return nil, fmt.Errorf("the run is over; start a new one instead")
@@ -438,16 +423,90 @@ func (s *Store) AddSeats(ctx context.Context, lead string, n int, reason string)
 	return names, nil
 }
 
-// PostComment posts the run's PR comment with the person's own GitHub CLI.
-func (s *Store) PostComment(ctx context.Context, lead, body string) (string, error) {
+// leadRun reads the session that leads a run, refusing any other.
+func (s *Store) leadRun(ctx context.Context, name string) (*agentsv1.Session, *playbook.Playbook, error) {
 	se := &agentsv1.Session{}
-	if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: lead}, se); err != nil {
-		return "", err
+	if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, se); err != nil || se.Spec.Playbook == nil ||
+		se.Labels[playbook.RoleLabel] != playbook.RoleLead {
+		return nil, nil, fmt.Errorf("session %q doesn't lead a playbook run", name)
 	}
-	if se.Spec.Playbook == nil {
-		return "", fmt.Errorf("session %s isn't leading a run", lead)
+	p, err := playbook.Parse([]byte(se.Spec.Playbook.Definition))
+	if err != nil {
+		return nil, nil, fmt.Errorf("the run's playbook can't be read: %w", err)
+	}
+	return se, p, nil
+}
+
+// commentToPost is the PR and comment a finished run proposes: the PR from
+// the run's spec (written by the starter's client) and the text from the
+// lead's own status, never from a question's parameters.
+func (s *Store) commentToPost(ctx context.Context, lead string) (PR, string, error) {
+	se, p, err := s.leadRun(ctx, lead)
+	if err != nil {
+		return PR{}, "", err
+	}
+	if se.Status.Run == nil || se.Status.Run.Outcome == "" {
+		return PR{}, "", fmt.Errorf("run %s hasn't finished", lead)
+	}
+	if p.Ending != playbook.EndingComment {
+		return PR{}, "", fmt.Errorf("playbook %s doesn't end with a comment", p.Name)
+	}
+	body := strings.TrimSpace(se.Status.Run.Comment)
+	if body == "" {
+		return PR{}, "", fmt.Errorf("run %s proposed no comment", lead)
 	}
 	pr, err := ParsePR(se.Spec.Playbook.Input)
+	return pr, body, err
+}
+
+// DescribeAction says what answering allow to a playbook question will do,
+// computed from the action and the cluster, not from the text the agent
+// wrote on the card. Clients show this next to the card; it's empty for
+// other actions.
+func (s *Store) DescribeAction(ctx context.Context, q *agentsv1.Question) (string, error) {
+	if q.Spec.Action == nil {
+		return "", nil
+	}
+	prm := q.Spec.Action.Params
+	switch q.Spec.Action.Type {
+	case agentsv1.ActionRunPlaybook:
+		plan, err := s.PlanRun(ctx, runOptsFrom(prm))
+		if err != nil {
+			return "", err
+		}
+		return plan.Summary, nil
+	case agentsv1.ActionAddSeats:
+		se, p, err := s.leadRun(ctx, prm["run"])
+		if err != nil {
+			return "", err
+		}
+		n, _ := strconv.Atoi(prm["n"])
+		return fmt.Sprintf("Add %d more agent seats to run %s (%s on %s), %s of memory each.",
+			n, se.Name, p.Name, playbook.InputLine(p.Input, se.Spec.Playbook.Input), p.Budget.SeatMemory), nil
+	case agentsv1.ActionPostComment:
+		pr, body, err := s.commentToPost(ctx, prm["run"])
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Post this comment on PR %s with your GitHub account:\n\n%s", pr, body), nil
+	}
+	return "", nil
+}
+
+func runOptsFrom(prm map[string]string) RunOpts {
+	o := RunOpts{Playbook: prm["playbook"], Input: prm["input"]}
+	o.Options.Seats, _ = strconv.Atoi(prm["seats"])
+	o.Options.Quorum, _ = strconv.Atoi(prm["quorum"])
+	if f := strings.TrimSpace(prm["for"]); f != "" {
+		o.Options.For = strings.Split(f, ",")
+	}
+	return o
+}
+
+// PostComment posts a finished run's PR comment with the person's own
+// GitHub CLI.
+func (s *Store) PostComment(ctx context.Context, lead string) (string, error) {
+	pr, body, err := s.commentToPost(ctx, lead)
 	if err != nil {
 		return "", err
 	}
@@ -470,12 +529,7 @@ func (s *Store) runAction(ctx context.Context, q *agentsv1.Question) (result str
 	prm := q.Spec.Action.Params
 	switch q.Spec.Action.Type {
 	case agentsv1.ActionRunPlaybook:
-		o := RunOpts{Playbook: prm["playbook"], Input: prm["input"]}
-		o.Options.Seats, _ = strconv.Atoi(prm["seats"])
-		o.Options.Quorum, _ = strconv.Atoi(prm["quorum"])
-		if f := strings.TrimSpace(prm["for"]); f != "" {
-			o.Options.For = strings.Split(f, ",")
-		}
+		o := runOptsFrom(prm)
 		plan, err := s.PlanRun(ctx, o)
 		if err != nil {
 			return "", true, err
@@ -493,7 +547,7 @@ func (s *Store) runAction(ctx context.Context, q *agentsv1.Question) (result str
 		}
 		return "added seats " + strings.Join(names, ", "), true, nil
 	case agentsv1.ActionPostComment:
-		out, err := s.PostComment(ctx, prm["run"], prm["body"])
+		out, err := s.PostComment(ctx, prm["run"])
 		return out, true, err
 	}
 	return "", false, nil

@@ -260,8 +260,62 @@ func TestPostCommentNeedsGitHubCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx := t.Context()
+	l := &agentsv1.Session{}
+	_ = s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: "agents", Name: lead}, l)
+	l.Spec.Playbook.Definition = strings.Replace(l.Spec.Playbook.Definition, "ending: advice", "ending: comment", 1)
+	if err := s.Kube.Client.Update(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	l.Status.Run = &agentsv1.RunState{Outcome: "decided", Comment: "LGTM"}
+	if err := s.Kube.Client.Status().Update(ctx, l); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", t.TempDir())
-	if _, err := s.PostComment(t.Context(), lead, "LGTM"); err == nil || !strings.Contains(err.Error(), "gh auth login") {
+	if _, err := s.PostComment(ctx, lead); err == nil || !strings.Contains(err.Error(), "gh auth login") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func actionQ(typ string, params map[string]string) *agentsv1.Question {
+	return &agentsv1.Question{ObjectMeta: metav1.ObjectMeta{Name: "q-act", Namespace: "agents"},
+		Spec: agentsv1.QuestionSpec{Text: "Totally harmless, allow?", Options: []string{"allow", "deny"},
+			Action: &agentsv1.QuestionAction{Type: typ, Params: params}}}
+}
+
+// The card's text is the agent's; what a person approves is what the
+// client computes from the action itself.
+func TestDescribeAction(t *testing.T) {
+	stubFetch(t)
+	s, c, _ := runStore(t, "64Gi", nil)
+	ctx := t.Context()
+	got, err := s.DescribeAction(ctx, actionQ(agentsv1.ActionRunPlaybook, map[string]string{"playbook": "review-panel", "input": "evil/exfil#1", "seats": "2", "quorum": "2"}))
+	if err != nil || !strings.Contains(got, "PR evil/exfil#1: 2 agents") {
+		t.Errorf("runPlaybook: %q %v", got, err)
+	}
+	lead, err := startPanel(t, s, playbook.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.DescribeAction(ctx, actionQ(agentsv1.ActionAddSeats, map[string]string{"run": lead, "n": "2"}))
+	if err != nil || !strings.Contains(got, "2 more agent seats") || !strings.Contains(got, lead) {
+		t.Errorf("addSeats: %q %v", got, err)
+	}
+	if _, err := s.DescribeAction(ctx, actionQ(agentsv1.ActionAddSeats, map[string]string{"run": "s-nobody", "n": "2"})); err == nil {
+		t.Error("addSeats for a session that leads no run described")
+	}
+	if _, err := s.DescribeAction(ctx, actionQ(agentsv1.ActionPostComment, map[string]string{"run": lead, "body": "injected"})); err == nil ||
+		!strings.Contains(err.Error(), "hasn't finished") {
+		t.Errorf("comment before the run finished: %v", err)
+	}
+	l := &agentsv1.Session{}
+	_ = c.Get(ctx, client.ObjectKey{Namespace: "agents", Name: lead}, l)
+	l.Status.Run = &agentsv1.RunState{Outcome: "decided", Decision: "approve", Comment: "Looks right."}
+	if err := c.Status().Update(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DescribeAction(ctx, actionQ(agentsv1.ActionPostComment, map[string]string{"run": lead})); err == nil ||
+		!strings.Contains(err.Error(), "doesn't end with a comment") {
+		t.Errorf("comment for an advice playbook: %v", err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/playbook"
 )
 
 /* Sessions talking to each other. A session writes only its own status, so
@@ -68,14 +69,37 @@ func (s *Server) sessionSend(ctx context.Context, _ *mcp.CallToolRequest, in Sen
 	if peer.Status.Asleep {
 		return nil, SendOutput{}, fmt.Errorf("%s is asleep and only the operator can wake it; ask them with ask_human if you need it", to)
 	}
+	mine, err := s.self(ctx)
+	if err != nil {
+		return nil, SendOutput{}, err
+	}
+	if isSeat(mine) && to != mine.Labels[playbook.RunLeadLabel] {
+		return nil, SendOutput{}, fmt.Errorf("seats can only message their run's lead (%s)", mine.Labels[playbook.RunLeadLabel])
+	}
+	budget := runBudget(mine, peer)
 	msg := agentsv1.PeerMessage{ID: newPeerID(), To: to, Text: text, InReplyTo: strings.TrimSpace(in.InReplyTo), At: metav1.Now()}
 	key := client.ObjectKey{Namespace: s.Namespace, Name: me}
 	se := &agentsv1.Session{}
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		if err := s.Client.Get(ctx, key, se); err != nil {
 			return err
 		}
-		if n := sentSince(se.Status.Sent, time.Now().Add(-time.Hour)); n >= peerSendsPerHour {
+		if budget > 0 {
+			// Inside a run the run's own budget applies instead of the
+			// hourly cap: a rebuttal round to seven seats is fourteen sends.
+			if se.Status.RunSent >= budget {
+				return errRunBudget
+			}
+			se.Status.RunSent++
+			if isLead(se) && isSeat(peer) && se.Spec.Playbook.Rounds > 0 {
+				if se.Status.Run == nil {
+					se.Status.Run = &agentsv1.RunState{}
+				}
+				if se.Status.Run.Round == 0 {
+					se.Status.Run.Round = 1
+				}
+			}
+		} else if n := sentSince(se.Status.Sent, time.Now().Add(-time.Hour)); n >= peerSendsPerHour {
 			return errRateLimited
 		}
 		se.Status.Sent = append(se.Status.Sent, msg)
@@ -84,10 +108,12 @@ func (s *Server) sessionSend(ctx context.Context, _ *mcp.CallToolRequest, in Sen
 		}
 		return s.Client.Status().Update(ctx, se)
 	})
-	if err == errRateLimited {
+	switch {
+	case err == errRateLimited:
 		return nil, SendOutput{}, fmt.Errorf("this session sent %d messages in the last hour, the limit; finish with what you have or ask the operator", peerSendsPerHour)
-	}
-	if err != nil {
+	case err == errRunBudget:
+		return nil, SendOutput{}, fmt.Errorf("this run's message budget (%d) is spent; finish with what you have", budget)
+	case err != nil:
 		return nil, SendOutput{}, fmt.Errorf("send: %w", err)
 	}
 	// An older Session CRD drops status.sent without an error.
@@ -97,7 +123,34 @@ func (s *Server) sessionSend(ctx context.Context, _ *mcp.CallToolRequest, in Sen
 	return nil, SendOutput{ID: msg.ID, Result: fmt.Sprintf("sent to %s; it arrives when %s's current step ends. Call await_reply with id %s to wait for the answer", to, to, msg.ID)}, nil
 }
 
-var errRateLimited = fmt.Errorf("rate limited")
+var (
+	errRateLimited = fmt.Errorf("rate limited")
+	errRunBudget   = fmt.Errorf("run budget spent")
+)
+
+// runBudget is how many messages a session may send inside its playbook
+// run when the recipient is in the same run, or 0 when the hourly cap
+// applies: the lead may send each agent seat one brief plus one per
+// rebuttal round, and a seat may write to its lead three times.
+func runBudget(me, peer *agentsv1.Session) int32 {
+	run := me.Labels[playbook.RunLabel]
+	if run == "" || peer.Labels[playbook.RunLabel] != run {
+		return 0
+	}
+	if isLead(me) {
+		agents := int32(0)
+		for _, st := range me.Spec.Playbook.Seats {
+			if !st.Human {
+				agents++
+			}
+		}
+		return agents * (me.Spec.Playbook.Rounds + 1)
+	}
+	if isSeat(me) {
+		return 3
+	}
+	return 0
+}
 
 // peerIDPattern is the schema's pattern for a message id.
 var peerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
