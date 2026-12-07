@@ -199,6 +199,14 @@ spec:
       expression: "has(oldObject.status) && has(oldObject.status.answeredAt) ? string(oldObject.status.answeredAt) : ''"
     - name: newAt
       expression: "has(object.status) && has(object.status.answeredAt) ? string(object.status.answeredAt) : ''"
+    - name: oldResult
+      expression: "has(oldObject.status) && has(oldObject.status.result) ? oldObject.status.result : ''"
+    - name: newResult
+      expression: "has(object.status) && has(object.status.result) ? object.status.result : ''"
+    - name: oldDone
+      expression: "has(oldObject.status) && has(oldObject.status.actionDone) && oldObject.status.actionDone"
+    - name: newDone
+      expression: "has(object.status) && has(object.status.actionDone) && object.status.actionDone"
     - name: answering
       expression: "variables.oldAnswer == '' && variables.newAnswer != ''"
     - name: oldSeen
@@ -208,7 +216,8 @@ spec:
   validations:
     - expression: >-
         variables.oldAnswer == '' ||
-        (variables.newAnswer == variables.oldAnswer && variables.newBy == variables.oldBy && variables.newAt == variables.oldAt)
+        (variables.newAnswer == variables.oldAnswer && variables.newBy == variables.oldBy && variables.newAt == variables.oldAt &&
+         variables.newResult == variables.oldResult && variables.newDone == variables.oldDone)
       message: "an answer can't be changed once given"
     - expression: >-
         variables.answering || variables.newBy == variables.oldBy

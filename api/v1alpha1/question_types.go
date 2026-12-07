@@ -129,6 +129,7 @@ type QuestionStatus struct {
 	// SeenBy lists the people whose client showed the question, each
 	// written by that person's own client.
 	// +kubebuilder:validation:MaxItems=50
+	// +listType=set
 	// +optional
 	SeenBy []string `json:"seenBy,omitempty"`
 }
