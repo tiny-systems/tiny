@@ -83,7 +83,8 @@ func readRun(api *kubeAPI, self runDoc) (runInfo, bool) {
 			return r, true
 		}
 		var d runDoc
-		if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&d) != nil || d.Spec.Playbook == nil {
+		bad := resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&d) != nil
+		if bad || d.Spec.Playbook == nil {
 			return runInfo{}, false
 		}
 		r.Deadline, r.Outcome = d.deadline(), d.outcome()

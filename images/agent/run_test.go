@@ -93,7 +93,8 @@ func TestSeatStopsWhenRunEnds(t *testing.T) {
 	f.lead = strings.Replace(leadJSON, "%q", `"decided"`, 1)
 	r, _ = readRun(api, seatDoc())
 	checkRun(api, r, runStart.Add(6*time.Minute))
-	if len(f.patches) < 2 || !strings.Contains(f.patches[0], "/scale") || !strings.Contains(f.patches[1], `"asleep":true`) {
+	if len(f.patches) < 2 || !strings.Contains(f.patches[0], "/scale") ||
+		!strings.Contains(f.patches[1], `"asleep":true`) {
 		t.Fatalf("seat didn't stop: %v", f.patches)
 	}
 	f.lead = ""
@@ -129,7 +130,8 @@ func TestFinishedLeadStaysUp(t *testing.T) {
 	f := &fakeAPI{}
 	api := f.server(t)
 	podStateDir = t.TempDir()
-	checkRun(api, runInfo{Role: roleLead, Deadline: runStart.Add(30 * time.Minute), Outcome: "decided"}, runStart.Add(2*time.Hour))
+	done := runInfo{Role: roleLead, Deadline: runStart.Add(30 * time.Minute), Outcome: "decided"}
+	checkRun(api, done, runStart.Add(2*time.Hour))
 	if len(f.patches) != 0 {
 		t.Fatalf("a finished lead stopped itself: %v", f.patches)
 	}

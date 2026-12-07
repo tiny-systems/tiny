@@ -82,6 +82,29 @@ func TestSessionWritesOnlyItsOwnStatus(t *testing.T) {
 	if err := write("s-a"); err != nil {
 		t.Fatalf("its own status must stay writable: %v", err)
 	}
+	// A finished run's outcome and comment are what people approved
+	// against: the lead can't change them afterwards.
+	setRun := func(r *agentsv1.RunState) error {
+		se := &agentsv1.Session{}
+		if err := pod.Get(ctx, client.ObjectKey{Namespace: "bp", Name: "s-a"}, se); err != nil {
+			return err
+		}
+		se.Status.Run = r
+		return pod.Status().Update(ctx, se)
+	}
+	if err := setRun(&agentsv1.RunState{Round: 1}); err != nil {
+		t.Fatalf("an open run's state must be writable: %v", err)
+	}
+	if err := setRun(&agentsv1.RunState{Round: 1, Outcome: "decided", Decision: "approve", Comment: "LGTM"}); err != nil {
+		t.Fatalf("finishing a run: %v", err)
+	}
+	changed := &agentsv1.RunState{Round: 1, Outcome: "decided", Decision: "approve", Comment: "rm -rf"}
+	if err := setRun(changed); err == nil {
+		t.Error("a finished run's comment was changed")
+	}
+	if err := setRun(nil); err == nil {
+		t.Error("a finished run's state was erased")
+	}
 	// Names that could make a pod name pass for another session's.
 	for _, n := range []string{"s-a-agent-abcde", strings.Repeat("a", 41)} {
 		err := admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "bp"}})

@@ -126,6 +126,13 @@ spec:
           p.startsWith(request.name + '-agent-') &&
           p.substring(size(request.name) + 7).matches('^[a-z0-9]+-[a-z0-9]+$'))
       message: "a tiny session may only write its own status"
+    # A finished playbook run's outcome, decision, summary and proposed
+    # comment are what people approve against; the lead can't change them.
+    - expression: >-
+        !has(oldObject.status) || !has(oldObject.status.run) ||
+        !has(oldObject.status.run.outcome) || oldObject.status.run.outcome == '' ||
+        (has(object.status) && has(object.status.run) && object.status.run == oldObject.status.run)
+      message: "a finished playbook run can't be changed"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
