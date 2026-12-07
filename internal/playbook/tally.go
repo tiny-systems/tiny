@@ -80,7 +80,7 @@ func Count(run agentsv1.PlaybookRun, options []string, seats []agentsv1.Session,
 		if seat.Human {
 			humanSeat(&r, seat, qs[seat.Name], options, first, now)
 		} else {
-			agentSeat(&r, sessions[seat.Name], options, over)
+			agentSeat(&r, sessions[seat.Name], options, over, Deadline(run))
 		}
 		if r.State == Pending {
 			t.Open = true
@@ -114,7 +114,7 @@ func answeredLate(seat agentsv1.RunSeat, q *agentsv1.Question) bool {
 	return closes != nil && q.Status.AnsweredAt != nil && q.Status.AnsweredAt.After(closes.Time)
 }
 
-func agentSeat(r *SeatResult, se *agentsv1.Session, options []string, over bool) {
+func agentSeat(r *SeatResult, se *agentsv1.Session, options []string, over bool, deadline time.Time) {
 	switch {
 	case se == nil || se.Status.Verdict == nil:
 		r.State = Pending
@@ -125,6 +125,10 @@ func agentSeat(r *SeatResult, se *agentsv1.Session, options []string, over bool)
 	}
 	v := se.Status.Verdict
 	r.Decision, r.Confidence, r.Findings = v.Decision, v.Confidence, v.Findings
+	if v.At.After(deadline) {
+		r.State = Late
+		return
+	}
 	if !slices.Contains(options, v.Decision) || v.Confidence < 0 || v.Confidence > 100 || len(v.Findings) > 30 {
 		r.State = Invalid
 		return

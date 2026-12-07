@@ -130,4 +130,10 @@ func TestCount(t *testing.T) {
 	if state(tl, "s-1") != Abstained {
 		t.Errorf("missing session: %v", state(tl, "s-1"))
 	}
+
+	f = agents(1, "approve")
+	f.seats[0].Status.Verdict.At = metav1.NewTime(t0.Add(61 * time.Minute))
+	if st := state(f.count(t0.Add(2*time.Hour)), "s-0"); st != Late {
+		t.Errorf("agent verdict after the deadline: %v", st)
+	}
 }
