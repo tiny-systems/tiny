@@ -141,6 +141,11 @@ func TestAnswersCarryVerifiedNames(t *testing.T) {
 		t.Errorf("anna in group:reviewers: %v", err)
 	}
 
+	checkSeenBy(t, ctx, newQ, anna, bob)
+}
+
+func checkSeenBy(t *testing.T, ctx context.Context, newQ func(string, ...string), anna, bob client.Client) {
+	t.Helper()
 	newQ("q-seen")
 	seen := func(c client.Client, names ...string) error {
 		q := &agentsv1.Question{}

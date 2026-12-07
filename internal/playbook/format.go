@@ -132,7 +132,7 @@ func Parse(src []byte) (*Playbook, error) {
 		p.Budget.SeatMemory = "1Gi"
 	}
 	if p.Ending == "" {
-		p.Ending = "advice"
+		p.Ending = EndingAdvice
 	}
 	for _, s := range r.Seats {
 		g := SeatGroup{Role: s.Role, Count: s.Count, Pick: s.Pick, Human: s.Human, For: s.For, Weight: s.Weight}
@@ -196,9 +196,9 @@ func (p *Playbook) Validate() error {
 	switch {
 	case !nameRe.MatchString(p.Name):
 		return fmt.Errorf("name %q: use lowercase letters, digits and dashes, at most 40", p.Name)
-	case !slices.Contains([]string{"pr", "text", "repo"}, p.Input):
+	case !slices.Contains([]string{InputPR, InputText, InputRepo}, p.Input):
 		return fmt.Errorf("input %q: use pr, text or repo", p.Input)
-	case !slices.Contains([]string{"advice", "comment", "act"}, p.Ending):
+	case !slices.Contains([]string{EndingAdvice, EndingComment, EndingAct}, p.Ending):
 		return fmt.Errorf("ending %q: use advice, comment or act", p.Ending)
 	case !validPick(p.Lead.Agent + modelSuffix(p.Lead.Model)):
 		return fmt.Errorf("lead.agent %q: use claude, codex or gemini", p.Lead.Agent)
@@ -221,6 +221,19 @@ func (p *Playbook) Validate() error {
 			return fmt.Errorf("steps: rebuttal %q: use if-split or always", s.Rebuttal)
 		}
 	}
+	if err := p.validateSeats(); err != nil {
+		return err
+	}
+	if n := p.TotalSeats(); n > MaxSeats {
+		return fmt.Errorf("seats: %d seats, the most a run can have is %d", n, MaxSeats)
+	}
+	if w := p.TotalWeight(); p.Decide.Quorum < 1 || p.Decide.Quorum > w {
+		return fmt.Errorf("decide.quorum %d: between 1 and the seats' total weight (%d)", p.Decide.Quorum, w)
+	}
+	return nil
+}
+
+func (p *Playbook) validateSeats() error {
 	if len(p.Seats) == 0 {
 		return fmt.Errorf("seats: a playbook needs at least one seat")
 	}
@@ -253,12 +266,6 @@ func (p *Playbook) Validate() error {
 				return fmt.Errorf("seats: pick %q: use claude, codex or gemini, optionally :model", pk)
 			}
 		}
-	}
-	if n := p.TotalSeats(); n > MaxSeats {
-		return fmt.Errorf("seats: %d seats, the most a run can have is %d", n, MaxSeats)
-	}
-	if w := p.TotalWeight(); p.Decide.Quorum < 1 || p.Decide.Quorum > w {
-		return fmt.Errorf("decide.quorum %d: between 1 and the seats' total weight (%d)", p.Decide.Quorum, w)
 	}
 	return nil
 }

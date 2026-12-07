@@ -46,7 +46,7 @@ func TestPlaybookAPIValidation(t *testing.T) {
 
 	run := func(name string, minutes int32, seats int) error {
 		r := &PlaybookRun{Name: "review-panel", Input: "o/r#1", StartedAt: metav1.Now(), MaxMinutes: minutes, Quorum: 1}
-		for i := 0; i < seats; i++ {
+		for i := range seats {
 			r.Seats = append(r.Seats, RunSeat{Name: fmt.Sprintf("s-%d", i), Role: "reviewer", Agent: "claude", Weight: 1})
 		}
 		return c.Create(ctx, &Session{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: SessionSpec{Playbook: r}})

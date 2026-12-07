@@ -22,6 +22,14 @@ const (
 	// TeamConfigMap holds a greenhouse's own playbooks, one key each.
 	TeamConfigMap = "tiny-playbooks"
 
+	// Inputs a playbook can run on, and its endings.
+	InputPR       = "pr"
+	InputText     = "text"
+	InputRepo     = "repo"
+	EndingAdvice  = "advice"
+	EndingComment = "comment"
+	EndingAct     = "act"
+
 	// MaxSeats caps a run, agents and people together.
 	MaxSeats = 12
 )

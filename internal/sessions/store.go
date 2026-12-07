@@ -129,6 +129,8 @@ type Store struct {
 	// me is who this client is on the cluster, asked once (see Me).
 	meMu sync.Mutex
 	me   *Identity
+	// shipTree replaces shipping a folder into a seat's pod, for tests.
+	shipTree func(ctx context.Context, session, dir string) error
 }
 
 // Snapshot is one consistent read of the fleet.
@@ -389,7 +391,10 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	q.Status.AnsweredBy = id.Username
 	if q.Spec.Action != nil && !q.Status.ActionDone {
 		if agentsv1.AllowsAction(answer) {
-			result, err := actions.Execute(ctx, s.Kube.Client, q)
+			result, handled, err := s.runAction(ctx, q)
+			if !handled {
+				result, err = actions.Execute(ctx, s.Kube.Client, q)
+			}
 			if err != nil {
 				// The agent must hear the failure, not wait forever.
 				result = "action failed: " + err.Error()
@@ -463,6 +468,12 @@ type CreateOpts struct {
 	// IdleSleep is minutes of waiting before the session sleeps; nil is
 	// the default, 0 never.
 	IdleSleep *int32
+	// Labels and Annotations go on the Session (playbook runs tie their
+	// sessions together with them).
+	Labels      map[string]string
+	Annotations map[string]string
+	// Playbook makes the session the lead of a playbook run.
+	Playbook *agentsv1.PlaybookRun
 	// AllowHosts adds the hosts the agent needs to the namespace's
 	// allow-list when it lacks them; otherwise Create refuses with a
 	// *MissingHostsError naming them.
@@ -480,9 +491,15 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		}
 		se.Spec.Agent, se.Spec.Command = commandAgent, o.Command
 	}
-	if o.Handoff {
-		se.Annotations = map[string]string{workload.HandoffAnnotation: "true"}
+	se.Labels = maps.Clone(o.Labels)
+	se.Annotations = maps.Clone(o.Annotations)
+	if se.Annotations == nil {
+		se.Annotations = map[string]string{}
 	}
+	if o.Handoff {
+		se.Annotations[workload.HandoffAnnotation] = "true"
+	}
+	se.Spec.Playbook = o.Playbook
 	if o.CPU != "" || o.Memory != "" {
 		se.Spec.Resources = &agentsv1.SessionResources{CPU: o.CPU, Memory: o.Memory}
 	}
@@ -499,7 +516,10 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		se.GenerateName = "s-"
 	}
 	if o.EnvSecret != "" {
-		se.Annotations = map[string]string{"tinysystems.io/env-secret": o.EnvSecret}
+		se.Annotations["tinysystems.io/env-secret"] = o.EnvSecret
+	}
+	if len(se.Annotations) == 0 {
+		se.Annotations = nil
 	}
 	if se.Spec.Agent == workload.AgentGemini {
 		if err := s.keepGeminiKeyOut(ctx); err != nil {

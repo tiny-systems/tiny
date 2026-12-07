@@ -33,8 +33,8 @@ func agents(quorum int32, votes ...string) fixture {
 	return f
 }
 
-func (f *fixture) human(name string, closes time.Duration, answer, by string, at time.Duration, seen ...string) {
-	c := metav1.NewTime(t0.Add(closes))
+func (f *fixture) human(name, answer, by string, at time.Duration, seen ...string) {
+	c := metav1.NewTime(t0.Add(time.Hour))
 	f.run.Seats = append(f.run.Seats, agentsv1.RunSeat{Name: name, Role: "reviewer", Human: true, Weight: 1, ClosesAt: &c})
 	q := agentsv1.Question{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: agentsv1.QuestionSpec{ClosesAt: &c}}
 	if answer != "" {
@@ -90,8 +90,8 @@ func TestCount(t *testing.T) {
 	}
 
 	f = agents(1)
-	f.human("q-1", time.Hour, "", "", 0)
-	f.human("q-2", time.Hour, "", "", 0, "anna")
+	f.human("q-1", "", "", 0)
+	f.human("q-2", "", "", 0, "anna")
 	tl = f.count(t0.Add(61 * time.Minute))
 	if state(tl, "q-1") != NotReached || state(tl, "q-2") != Abstained {
 		t.Errorf("human silence: %+v", tl.Seats)
@@ -101,9 +101,9 @@ func TestCount(t *testing.T) {
 	}
 
 	f = agents(1)
-	f.human("q-1", time.Hour, "approve", "anna", 5*time.Minute)
-	f.human("q-2", time.Hour, "reject", "anna", 6*time.Minute)
-	f.human("q-3", time.Hour, "reject", "bob", 61*time.Minute)
+	f.human("q-1", "approve", "anna", 5*time.Minute)
+	f.human("q-2", "reject", "anna", 6*time.Minute)
+	f.human("q-3", "reject", "bob", 61*time.Minute)
 	tl = f.count(t0.Add(2 * time.Hour))
 	if state(tl, "q-1") != Voted || state(tl, "q-2") != Duplicate || state(tl, "q-3") != Late {
 		t.Errorf("duplicate/late: %+v", tl.Seats)
@@ -113,7 +113,7 @@ func TestCount(t *testing.T) {
 	}
 
 	f = agents(1)
-	f.human("q-1", time.Hour, "maybe", "anna", time.Minute)
+	f.human("q-1", "maybe", "anna", time.Minute)
 	if state(f.count(during), "q-1") != Invalid {
 		t.Error("human answer outside options not invalid")
 	}
