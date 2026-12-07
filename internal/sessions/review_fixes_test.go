@@ -32,7 +32,7 @@ func TestAnswerClaimsBeforeActing(t *testing.T) {
 	var order []string
 	s, _ := modelAuthStore(t)
 	s.Kube.Client = clientfake.NewClientBuilder().WithScheme(s.Kube.Client.Scheme()).
-		WithObjects(switchboard(map[string]string{}), node("64Gi"), agentEnv(map[string]string{geminiKey: "k"})).
+		WithObjects(switchboard(map[string]string{}), node("64Gi"), agentEnv(map[string]string{geminiKey: "k", openAIKey: "k"})).
 		WithStatusSubresource(&agentsv1.Question{}, &agentsv1.Session{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
@@ -89,7 +89,7 @@ func TestStartRunRollsBackHalfMadeSession(t *testing.T) {
 	s, _ := modelAuthStore(t)
 	deps := 0
 	s.Kube.Client = clientfake.NewClientBuilder().WithScheme(s.Kube.Client.Scheme()).
-		WithObjects(switchboard(map[string]string{}), node("64Gi"), agentEnv(map[string]string{geminiKey: "k"})).
+		WithObjects(switchboard(map[string]string{}), node("64Gi"), agentEnv(map[string]string{geminiKey: "k", openAIKey: "k"})).
 		WithStatusSubresource(&agentsv1.Question{}, &agentsv1.Session{}).
 		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			if _, ok := obj.(*appsv1.Deployment); ok {
@@ -144,7 +144,7 @@ func TestCleanKeepsTheResult(t *testing.T) {
 func TestPlanRunWithoutClusterRead(t *testing.T) {
 	s, _ := modelAuthStore(t)
 	s.Kube.Client = clientfake.NewClientBuilder().WithScheme(s.Kube.Client.Scheme()).
-		WithObjects(switchboard(map[string]string{}), agentEnv(map[string]string{geminiKey: "k"})).
+		WithObjects(switchboard(map[string]string{}), agentEnv(map[string]string{geminiKey: "k", openAIKey: "k"})).
 		WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			if _, ok := list.(*corev1.NodeList); ok {
 				return apierrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, "", errors.New("namespace-only"))

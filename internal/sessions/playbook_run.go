@@ -121,25 +121,41 @@ func (s *Store) PlanRun(ctx context.Context, o RunOpts) (*RunPlan, error) {
 	return &RunPlan{Playbook: p, Source: src, Input: o.Input, Summary: summary, MemoryNeeded: need}, nil
 }
 
-// agentReady refuses an assistant the greenhouse can't run. Claude and
-// Codex sign-ins live where only their pods can see them, so only the
-// allow-list and Gemini's key are checked here.
+// agentReady refuses an assistant the greenhouse can't run: a seat
+// without a login sits on its sign-in screen and never votes. Claude isn't
+// checked, since it may sign in through the gateway or federation instead
+// of a stored token; the lead is Claude, so a missing Claude login shows
+// at once.
 func (s *Store) agentReady(ctx context.Context, agent string) error {
 	if missing := s.MissingAgentHosts(ctx, agent); len(missing) > 0 {
 		return fmt.Errorf("the greenhouse's allow-list lacks hosts %s needs (%s); allow them in Settings or pick another agent",
 			agent, strings.Join(missing, ", "))
 	}
-	if agent != "gemini" {
+	switch agent {
+	case workload.AgentCodex:
+		env, err := s.secretData(ctx, workload.AgentEnvSecret)
+		if err == nil && (len(env[codexAuthJSON]) > 0 || len(env[openAIKey]) > 0) {
+			return nil
+		}
+		return fmt.Errorf("this greenhouse isn't signed in to Codex; sign in to Codex in Settings (or `tiny setup`) or pick another playbook")
+	case workload.AgentGemini:
+	default:
 		return nil
 	}
 	if ok, err := s.GeminiKeyInGateway(ctx); err == nil && ok {
 		return nil
 	}
-	if env, err := s.secretData(ctx, "tiny-agent-env"); err == nil && (len(env[geminiKey]) > 0 || len(env[geminiOAuth]) > 0) {
+	if env, err := s.secretData(ctx, workload.AgentEnvSecret); err == nil && (len(env[geminiKey]) > 0 || len(env[geminiOAuth]) > 0) {
 		return nil
 	}
 	return fmt.Errorf("this greenhouse isn't signed in to Gemini; add a key in Settings or pick another agent")
 }
+
+// Codex's login names in tiny-agent-env.
+const (
+	codexAuthJSON = "TINY_CODEX_AUTH_JSON"
+	openAIKey     = "OPENAI_API_KEY"
+)
 
 // shipTree is how a seat gets the PR's code; tests replace it.
 func (s *Store) ship(ctx context.Context, session, dir string) error {

@@ -48,7 +48,7 @@ func runStore(t *testing.T, mem string, fail func(n int) error, extra ...client.
 	s.Kube.Client = b.Build()
 	s.SetIdentity(Identity{Username: "anna"})
 	if len(extra) == 0 {
-		if err := s.Kube.Client.Create(t.Context(), agentEnv(map[string]string{geminiKey: "k"})); err != nil {
+		if err := s.Kube.Client.Create(t.Context(), agentEnv(map[string]string{geminiKey: "k", "OPENAI_API_KEY": "k"})); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -72,10 +72,27 @@ func TestPlanRunRefusesWhenFull(t *testing.T) {
 }
 
 func TestPlanRunRefusesWithoutGemini(t *testing.T) {
-	s, _, _ := runStore(t, "64Gi", nil, agentEnv(map[string]string{}))
+	s, _, _ := runStore(t, "64Gi", nil, agentEnv(map[string]string{"OPENAI_API_KEY": "k"}))
 	_, err := s.PlanRun(t.Context(), RunOpts{Playbook: "council", Input: "Underscores in names?"})
 	if err == nil || !strings.Contains(err.Error(), "signed in to Gemini") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A Codex seat without a login sits on Codex's sign-in screen and never
+// votes, so the run is refused before anything starts.
+func TestPlanRunRefusesWithoutCodex(t *testing.T) {
+	s, _, _ := runStore(t, "64Gi", nil, agentEnv(map[string]string{geminiKey: "k"}))
+	seats := 2
+	_, err := s.PlanRun(t.Context(), RunOpts{Playbook: "council", Input: "Vendor deps?", Options: playbook.Options{Seats: seats}})
+	if err == nil || !strings.Contains(err.Error(), "signed in to Codex") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, login := range []string{"OPENAI_API_KEY", "TINY_CODEX_AUTH_JSON"} {
+		s, _, _ := runStore(t, "64Gi", nil, agentEnv(map[string]string{login: "x"}))
+		if _, err := s.PlanRun(t.Context(), RunOpts{Playbook: "council", Input: "Vendor deps?", Options: playbook.Options{Seats: seats}}); err != nil {
+			t.Errorf("with %s: %v", login, err)
+		}
 	}
 }
 
