@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -125,6 +126,11 @@ type Store struct {
 	Profile string
 	// commands caches command sessions' exit codes for the fleet screen.
 	commands commandCache
+	// me is who this client is on the cluster, asked once (see Me).
+	meMu sync.Mutex
+	me   *Identity
+	// shipTree replaces shipping a folder into a seat's pod, for tests.
+	shipTree func(ctx context.Context, session, dir string) error
 }
 
 // Snapshot is one consistent read of the fleet.
@@ -372,26 +378,53 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: questionName}, q); err != nil {
 		return fmt.Errorf("get question %s: %w", questionName, err)
 	}
+	id, err := s.Me(ctx)
+	if err != nil {
+		return err
+	}
+	if !id.Matches(q.Spec.For) {
+		return fmt.Errorf("this question is for %s; you're signed in as %s", strings.Join(q.Spec.For, ", "), id.Username)
+	}
+	if q.Answered() {
+		return fmt.Errorf("question %s was already answered (%q by %s)", q.Name, q.Status.Answer, orDefault(q.Status.AnsweredBy, "someone"))
+	}
+	// Claim the card first: once the answer is on it, no other client can
+	// answer it, so an action runs once however many people press allow.
 	now := metav1.Now()
 	q.Status.Answer = answer
 	q.Status.AnsweredAt = &now
-	q.Status.AnsweredBy = "tiny"
+	q.Status.AnsweredBy = id.Username
+	if err := s.Kube.Client.Status().Update(ctx, q); err != nil {
+		if apierrors.IsConflict(err) {
+			return fmt.Errorf("question %s was answered by someone else just now", q.Name)
+		}
+		return err
+	}
+	// The action and its record outlive the caller's deadline (a screen's
+	// few seconds, a run's PR fetch): an action half done and never
+	// recorded would leave the agent waiting forever.
+	bg := context.WithoutCancel(ctx)
 	if q.Spec.Action != nil && !q.Status.ActionDone {
+		result := "denied"
 		if agentsv1.AllowsAction(answer) {
-			result, err := actions.Execute(ctx, s.Kube.Client, q)
+			actx, cancel := context.WithTimeout(bg, 30*time.Minute)
+			var handled bool
+			var err error
+			result, handled, err = s.runAction(actx, q)
+			if !handled {
+				result, err = actions.Execute(actx, s.Kube.Client, q)
+			}
+			cancel()
 			if err != nil {
 				// The agent must hear the failure, not wait forever.
 				result = "action failed: " + err.Error()
 			}
-			q.Status.Result = result
-		} else {
-			q.Status.Result = "denied"
 		}
-		q.Status.ActionDone = true
+		if err := s.recordResult(bg, q, result); err != nil {
+			return fmt.Errorf("the action ran but its result couldn't be recorded: %w", err)
+		}
 	}
-	if err := s.Kube.Client.Status().Update(ctx, q); err != nil {
-		return err
-	}
+	ctx = bg
 	// The blocked tool call that raised this card may be long dead (pod
 	// replaced, MCP client gave up) — an answer delivered only through it
 	// can vanish silently. The inbox is the durable second copy: the agent
@@ -407,6 +440,27 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 		_ = s.SendText(ctx, session, msg) // best effort; the card itself is resolved
 	}
 	return nil
+}
+
+// recordResult writes an answered question's result, once.
+func (s *Store) recordResult(ctx context.Context, q *agentsv1.Question, result string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cur := &agentsv1.Question{}
+		if err := s.Kube.Client.Get(ctx, client.ObjectKeyFromObject(q), cur); err != nil {
+			return err
+		}
+		if cur.Status.ActionDone {
+			return nil
+		}
+		cur.Status.Result, cur.Status.ActionDone = result, true
+		if err := s.Kube.Client.Status().Update(ctx, cur); err != nil {
+			return err
+		}
+		q.Status = cur.Status
+		return nil
+	})
 }
 
 // firstLine trims a question to something an inbox line can carry.
@@ -452,6 +506,12 @@ type CreateOpts struct {
 	// IdleSleep is minutes of waiting before the session sleeps; nil is
 	// the default, 0 never.
 	IdleSleep *int32
+	// Labels and Annotations go on the Session (playbook runs tie their
+	// sessions together with them).
+	Labels      map[string]string
+	Annotations map[string]string
+	// Playbook makes the session the lead of a playbook run.
+	Playbook *agentsv1.PlaybookRun
 	// AllowHosts adds the hosts the agent needs to the namespace's
 	// allow-list when it lacks them; otherwise Create refuses with a
 	// *MissingHostsError naming them.
@@ -469,9 +529,15 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		}
 		se.Spec.Agent, se.Spec.Command = commandAgent, o.Command
 	}
-	if o.Handoff {
-		se.Annotations = map[string]string{workload.HandoffAnnotation: "true"}
+	se.Labels = maps.Clone(o.Labels)
+	se.Annotations = maps.Clone(o.Annotations)
+	if se.Annotations == nil {
+		se.Annotations = map[string]string{}
 	}
+	if o.Handoff {
+		se.Annotations[workload.HandoffAnnotation] = "true"
+	}
+	se.Spec.Playbook = o.Playbook
 	if o.CPU != "" || o.Memory != "" {
 		se.Spec.Resources = &agentsv1.SessionResources{CPU: o.CPU, Memory: o.Memory}
 	}
@@ -488,7 +554,10 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		se.GenerateName = "s-"
 	}
 	if o.EnvSecret != "" {
-		se.Annotations = map[string]string{"tinysystems.io/env-secret": o.EnvSecret}
+		se.Annotations["tinysystems.io/env-secret"] = o.EnvSecret
+	}
+	if len(se.Annotations) == 0 {
+		se.Annotations = nil
 	}
 	if se.Spec.Agent == workload.AgentGemini {
 		if err := s.keepGeminiKeyOut(ctx); err != nil {
@@ -513,7 +582,9 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	// No manager exists: the creator materialises the workload, and the
 	// ownerRef ties its lifetime to the Session CR.
 	if err := workload.Ensure(ctx, s.Kube.Client, se); err != nil {
-		return nil, fmt.Errorf("session created but workload failed: %w", err)
+		// The Session exists: hand it back with the error so a caller
+		// that rolls back (a playbook run) can delete it.
+		return se, fmt.Errorf("session created but workload failed: %w", err)
 	}
 	return se, nil
 }
@@ -772,9 +843,20 @@ func (s *Store) ClearAttention(ctx context.Context, session string) {
 			continue
 		}
 		q.Status.Answer = "seen"
-		q.Status.AnsweredBy = "attach"
+		q.Status.AnsweredBy = s.signer(ctx)
 		_ = s.Kube.Client.Status().Update(ctx, q)
 	}
+}
+
+// signer is the name housekeeping answers carry: this client's verified
+// username, or none when it can't be told (the policy accepts an unsigned
+// answer, never a wrongly signed one).
+func (s *Store) signer(ctx context.Context) string {
+	id, err := s.Me(ctx)
+	if err != nil {
+		return ""
+	}
+	return id.Username
 }
 
 // ClearPermissions resolves a session's open permission cards when the
@@ -791,7 +873,7 @@ func (s *Store) ClearPermissions(ctx context.Context, session string) {
 			continue
 		}
 		q.Status.Answer = "answered in the terminal"
-		q.Status.AnsweredBy = "attach"
+		q.Status.AnsweredBy = s.signer(ctx)
 		_ = s.Kube.Client.Status().Update(ctx, q)
 	}
 }
@@ -1372,6 +1454,9 @@ func (s *Store) PublishSessionSecret(ctx context.Context, session string, data m
 
 // ListOutbox names the pending bundles in a session pod's outbox.
 func (s *Store) ListOutbox(ctx context.Context, pod string) ([]string, error) {
+	if err := s.refuseSeatPod(ctx, pod); err != nil {
+		return nil, err
+	}
 	var out strings.Builder
 	err := s.execStream(ctx, pod, agentContainer,
 		[]string{"sh", "-c", "ls /workspace/outbox/*.bundle 2>/dev/null || true"},
@@ -1392,6 +1477,9 @@ func (s *Store) ListOutbox(ctx context.Context, pod string) ([]string, error) {
 // The original stays put: AckOutboxBundle retires it only after its
 // branch reaches GitHub, so a failed push re-exports on the next run.
 func (s *Store) FetchOutboxBundle(ctx context.Context, pod, name, localPath string) error {
+	if err := s.refuseSeatPod(ctx, pod); err != nil {
+		return err
+	}
 	if !bundleNameOK.MatchString(name) {
 		return fmt.Errorf("bundle name %q is not a valid outbox name", name)
 	}

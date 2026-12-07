@@ -753,7 +753,8 @@ func deliverInbox() {
 	}
 	var session struct {
 		Metadata struct {
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
+			Labels            map[string]string `json:"labels"`
 		} `json:"metadata"`
 		Spec struct {
 			Inbox            []inboxMessage `json:"inbox"`
@@ -765,8 +766,15 @@ func deliverInbox() {
 			Asleep bool   `json:"asleep"`
 		} `json:"status"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&session); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil || json.Unmarshal(body, &session) != nil {
 		return
+	}
+	var self runDoc
+	_ = json.Unmarshal(body, &self)
+	run, inRun := readRun(api, self)
+	if inRun {
+		checkRun(api, run, time.Now())
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -786,6 +794,7 @@ func deliverInbox() {
 		turn:      session.Status.Turn,
 		pending:   pending,
 		schedules: activeSchedules(session.Spec.Schedules),
+		runOpen:   runKeepsAwake(run, inRun, time.Now()),
 	})
 	wait := deliver(tmux, inbox, session.Spec.Schedules, delivered, session.Status.Turn)
 	recordWait(api, wait)

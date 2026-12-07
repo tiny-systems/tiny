@@ -82,6 +82,30 @@ func TestSessionWritesOnlyItsOwnStatus(t *testing.T) {
 	if err := write("s-a"); err != nil {
 		t.Fatalf("its own status must stay writable: %v", err)
 	}
+	// A finished run's outcome and comment are what people approved
+	// against: the lead can't change them afterwards.
+	setRun := func(r *agentsv1.RunState) error {
+		se := &agentsv1.Session{}
+		if err := pod.Get(ctx, client.ObjectKey{Namespace: "bp", Name: "s-a"}, se); err != nil {
+			return err
+		}
+		se.Status.Run = r
+		return pod.Status().Update(ctx, se)
+	}
+	if err := setRun(&agentsv1.RunState{Round: 1}); err != nil {
+		t.Fatalf("an open run's state must be writable: %v", err)
+	}
+	if err := setRun(&agentsv1.RunState{Round: 1, Outcome: "decided", Decision: "approve", Comment: "LGTM"}); err != nil {
+		t.Fatalf("finishing a run: %v", err)
+	}
+	changed := &agentsv1.RunState{Round: 1, Outcome: "decided", Decision: "approve", Comment: "rm -rf"}
+	if err := setRun(changed); err == nil {
+		t.Error("a finished run's comment was changed")
+	}
+	if err := setRun(nil); err == nil {
+		t.Error("a finished run's state was erased")
+	}
+	checkVerdictRounds(t, ctx, pod)
 	// Names that could make a pod name pass for another session's.
 	for _, n := range []string{"s-a-agent-abcde", strings.Repeat("a", 41)} {
 		err := admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "bp"}})
@@ -92,6 +116,32 @@ func TestSessionWritesOnlyItsOwnStatus(t *testing.T) {
 	gen := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{GenerateName: "s-", Namespace: "bp"}}
 	if err := admin.Create(ctx, gen); err != nil {
 		t.Errorf("a generated s- name must pass: %v", err)
+	}
+}
+
+// A seat's vote changes only in a later round, so it can't be rewritten
+// at will after the run is counted.
+func checkVerdictRounds(t *testing.T, ctx context.Context, pod client.Client) {
+	t.Helper()
+	vote := func(decision string, round int32) error {
+		se := &agentsv1.Session{}
+		if err := pod.Get(ctx, client.ObjectKey{Namespace: "bp", Name: "s-a"}, se); err != nil {
+			return err
+		}
+		se.Status.Verdict = &agentsv1.Verdict{Decision: decision, Confidence: 50, Round: round, At: metav1.Now()}
+		return pod.Status().Update(ctx, se)
+	}
+	if err := vote("approve", 0); err != nil {
+		t.Fatalf("first vote: %v", err)
+	}
+	if err := vote("reject", 0); err == nil {
+		t.Error("a vote was changed within its round")
+	}
+	if err := vote("reject", 1); err != nil {
+		t.Errorf("revision in the next round: %v", err)
+	}
+	if err := vote("approve", 4); err == nil {
+		t.Error("round 4 accepted")
 	}
 }
 

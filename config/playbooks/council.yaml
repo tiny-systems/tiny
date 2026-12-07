@@ -1,0 +1,26 @@
+name: council
+title: Council
+description: Members on different assistants answer a question independently; the majority decides.
+input: text
+lead:
+  agent: claude
+seats:
+  - role: member
+    count: 3
+    pick: [claude, codex, gemini]
+steps:
+  - independent
+verdict:
+  options: ["yes", "no"]
+decide:
+  quorum: 2
+ending: advice
+budget:
+  max_minutes: 30
+---
+Members: answer the question on its merits, from what you can check
+yourself. Give your reasons in the findings. Don't try to guess what the
+others will say.
+
+Lead: collect the votes and finish with the majority's reasons and the
+strongest point of the minority.

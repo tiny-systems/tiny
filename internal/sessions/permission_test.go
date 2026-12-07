@@ -20,6 +20,7 @@ func TestPermissionCards(t *testing.T) {
 	s.Kube.Client = clientfake.NewClientBuilder().WithScheme(s.Kube.Client.Scheme()).
 		WithObjects(switchboard(map[string]string{"egress": trueWord})).
 		WithStatusSubresource(&agentsv1.Question{}, &agentsv1.Session{}).Build()
+	s.SetIdentity(Identity{Username: "anna"})
 	ctx := t.Context()
 	if _, err := s.Create(ctx, CreateOpts{Name: "g", Agent: workload.AgentGemini, Task: "x"}); err != nil {
 		t.Fatal(err)

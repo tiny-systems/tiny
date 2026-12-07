@@ -126,6 +126,21 @@ spec:
           p.startsWith(request.name + '-agent-') &&
           p.substring(size(request.name) + 7).matches('^[a-z0-9]+-[a-z0-9]+$'))
       message: "a tiny session may only write its own status"
+    # A finished playbook run's outcome, decision, summary and proposed
+    # comment are what people approve against; the lead can't change them.
+    - expression: >-
+        !has(oldObject.status) || !has(oldObject.status.run) ||
+        !has(oldObject.status.run.outcome) || oldObject.status.run.outcome == '' ||
+        (has(object.status) && has(object.status.run) && object.status.run == oldObject.status.run)
+      message: "a finished playbook run can't be changed"
+    # A seat's vote changes only in a later round (after a rebuttal).
+    - expression: >-
+        !has(oldObject.status) || !has(oldObject.status.verdict) ||
+        (has(object.status) && has(object.status.verdict) &&
+          (object.status.verdict == oldObject.status.verdict ||
+           (has(object.status.verdict.round) ? object.status.verdict.round : 0) >
+           (has(oldObject.status.verdict.round) ? oldObject.status.verdict.round : 0)))
+      message: "a seat's vote can be revised only in a later round"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -166,4 +181,86 @@ metadata:
   name: tiny-session-name
 spec:
   policyName: tiny-session-name
+  validationActions: ["Deny"]
+---
+# Answers carry a verified name. An answer is written once, signed with
+# the answering user's own username (so a playbook run shows who really
+# voted), and never rewritten; its action's result is recorded once, by
+# the same person, after the action ran; an addressed question (spec.for) takes
+# answers only from the people or groups it names; seenBy only grows, and
+# a client adds only its own person to it. Applies to every writer:
+# sessions can't write question status at all.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-question-answer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["questions/status"]
+        operations: ["UPDATE"]
+  variables:
+    - name: oldAnswer
+      expression: "has(oldObject.status) && has(oldObject.status.answer) ? oldObject.status.answer : ''"
+    - name: newAnswer
+      expression: "has(object.status) && has(object.status.answer) ? object.status.answer : ''"
+    - name: oldBy
+      expression: "has(oldObject.status) && has(oldObject.status.answeredBy) ? oldObject.status.answeredBy : ''"
+    - name: newBy
+      expression: "has(object.status) && has(object.status.answeredBy) ? object.status.answeredBy : ''"
+    - name: oldAt
+      expression: "has(oldObject.status) && has(oldObject.status.answeredAt) ? string(oldObject.status.answeredAt) : ''"
+    - name: newAt
+      expression: "has(object.status) && has(object.status.answeredAt) ? string(object.status.answeredAt) : ''"
+    - name: oldResult
+      expression: "has(oldObject.status) && has(oldObject.status.result) ? oldObject.status.result : ''"
+    - name: newResult
+      expression: "has(object.status) && has(object.status.result) ? object.status.result : ''"
+    - name: oldDone
+      expression: "has(oldObject.status) && has(oldObject.status.actionDone) && oldObject.status.actionDone"
+    - name: newDone
+      expression: "has(object.status) && has(object.status.actionDone) && object.status.actionDone"
+    - name: answering
+      expression: "variables.oldAnswer == '' && variables.newAnswer != ''"
+    - name: oldSeen
+      expression: "has(oldObject.status) && has(oldObject.status.seenBy) ? oldObject.status.seenBy : []"
+    - name: newSeen
+      expression: "has(object.status) && has(object.status.seenBy) ? object.status.seenBy : []"
+  validations:
+    - expression: >-
+        variables.oldAnswer == '' ||
+        (variables.newAnswer == variables.oldAnswer && variables.newBy == variables.oldBy && variables.newAt == variables.oldAt)
+      message: "an answer can't be changed once given"
+    # The answerer claims the card with its answer, carries out the action,
+    # then records the result: once, and nobody else.
+    - expression: >-
+        (variables.newResult == variables.oldResult && variables.newDone == variables.oldDone) ||
+        (variables.oldAnswer != '' && !variables.oldDone && variables.oldResult == '' &&
+         variables.oldBy == request.userInfo.username)
+      message: "only the person who answered records the action's result, once"
+    - expression: >-
+        variables.answering || variables.newBy == variables.oldBy
+      message: "an answer's signature can't be changed"
+    - expression: >-
+        !variables.answering || variables.newBy == request.userInfo.username
+      message: "an answer must be signed with the answering user's own name"
+    - expression: >-
+        !variables.answering || !has(object.spec.for) || size(object.spec.for) == 0 ||
+        object.spec.for.exists(f, f == request.userInfo.username ||
+          (f.startsWith('group:') && f.substring(6) in request.userInfo.groups))
+      message: "this question is addressed to someone else"
+    - expression: >-
+        variables.oldSeen.all(u, u in variables.newSeen) &&
+        variables.newSeen.all(u, u == request.userInfo.username || u in variables.oldSeen)
+      message: "you can only add yourself to seenBy"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-question-answer
+spec:
+  policyName: tiny-question-answer
   validationActions: ["Deny"]

@@ -59,6 +59,17 @@ type QuestionSpec struct {
 	// with the answerer's own credentials. That split is the security model.
 	// +optional
 	Action *QuestionAction `json:"action,omitempty"`
+	// For addresses the question: usernames or group:<name>. Empty means
+	// anyone with access to the greenhouse. An admission policy refuses an
+	// answer from anyone not listed.
+	// +kubebuilder:validation:MaxItems=20
+	// +kubebuilder:validation:items:Pattern=`^(group:)?[A-Za-z0-9@._:-]{1,253}$`
+	// +optional
+	For []string `json:"for,omitempty"`
+	// ClosesAt is the deadline; an answer after it counts for nothing in
+	// a playbook run.
+	// +optional
+	ClosesAt *metav1.Time `json:"closesAt,omitempty"`
 }
 
 // Action types the controller knows how to carry out.
@@ -66,6 +77,9 @@ const (
 	ActionExposePort    = "exposePort"
 	ActionCreateSession = "createSession"
 	ActionEnableFeature = "enableFeature"
+	ActionRunPlaybook   = "runPlaybook"
+	ActionAddSeats      = "addSeats"
+	ActionPostComment   = "postComment"
 )
 
 // Answer vocabulary for gated actions.
@@ -81,7 +95,7 @@ func AllowsAction(answer string) bool { return answer == AnswerAllow || answer =
 // QuestionAction is a requested act, parked until a human allows it.
 type QuestionAction struct {
 	// Type of act: exposePort, createSession or enableFeature.
-	// +kubebuilder:validation:Enum=exposePort;createSession;enableFeature
+	// +kubebuilder:validation:Enum=exposePort;createSession;enableFeature;runPlaybook;addSeats;postComment
 	Type string `json:"type"`
 	// Params of the act, by type. exposePort: port, pod, name, session.
 	// createSession: task, repo, image, cpu, memory, user.
@@ -112,6 +126,12 @@ type QuestionStatus struct {
 	// the action runs exactly once however many clients answer.
 	// +optional
 	ActionDone bool `json:"actionDone,omitempty"`
+	// SeenBy lists the people whose client showed the question, each
+	// written by that person's own client.
+	// +kubebuilder:validation:MaxItems=50
+	// +listType=set
+	// +optional
+	SeenBy []string `json:"seenBy,omitempty"`
 }
 
 // +kubebuilder:object:root=true

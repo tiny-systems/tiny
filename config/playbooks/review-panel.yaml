@@ -1,0 +1,37 @@
+name: review-panel
+title: Review panel
+description: Independent reviews of a pull request by different assistants, decided by quorum.
+input: pr
+lead:
+  agent: claude
+seats:
+  - role: reviewer
+    count: 4
+    pick: [claude:opus, codex, gemini, claude:sonnet]
+  - role: reviewer
+    human: true
+    count: 1
+    deadline: 2h
+steps:
+  - independent
+  - rebuttal: if-split
+verdict:
+  options: [approve, reject]
+  findings: true
+decide:
+  quorum: 3
+ending: advice
+budget:
+  max_minutes: 150
+  seat_memory: 1Gi
+---
+Reviewers: read the change as a careful senior engineer would. Check that it
+does what it says, that it can't break existing behaviour, and that errors,
+edge cases and security are handled. Approve only what you would merge
+yourself. Every finding names the file, the line and the problem in one or
+two sentences. Don't fix anything; report.
+
+Lead: don't review yourself and don't pick a side. When the votes split,
+send each reviewer the other side's findings once and let them revise.
+Then finish with a short summary of what the reviewers agree on and where
+they differ.

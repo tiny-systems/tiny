@@ -135,6 +135,32 @@ func (s *Server) MCP() *mcp.Server {
 		Description: "Wait for another session's answer to a message you sent with session_send. Blocks up to 10 minutes, then says to call again.",
 	}, s.awaitReply)
 	mcp.AddTool(srv, &mcp.Tool{
+		Name: "playbook_run",
+		Description: "Run a saved playbook (review-panel, dispute, council, or one your team keeps) on a PR or a question: " +
+			"several assistants answer independently and code counts the votes by quorum. The operator approves the whole run " +
+			"once; the call blocks until they decide. Use it when a decision deserves more than one opinion.",
+	}, s.playbookRun)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "submit_verdict",
+		Description: "For a seat in a playbook run: record your vote, with one of the options your brief lists, a confidence " +
+			"from 0 to 100, and your findings. A later call replaces it (after a rebuttal).",
+	}, s.submitVerdict)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "run_status",
+		Description: "For the lead of a playbook run: the seats, their votes and findings, and whether quorum is met, as code " +
+			"counts them. Returns at once; call again later to see new votes.",
+	}, s.runStatus)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "run_finish",
+		Description: "For the lead of a playbook run: end it with a short summary. The decision is the counted one; the seats " +
+			"stop. For playbooks that end with a PR comment, pass the comment; the operator approves it.",
+	}, s.runFinish)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "playbook_add_seats",
+		Description: "For the lead of a playbook run: ask the operator for more agent seats when the votes don't settle it. " +
+			"The call blocks until they decide.",
+	}, s.playbookAddSeats)
+	mcp.AddTool(srv, &mcp.Tool{
 		Name: "enable_store",
 		Description: "Enable the namespace's shared artifact store (minio) when `mc` has no `store` alias. Goes " +
 			"through the approval gate — instant when namespace policy pre-consents. Returns the mc command " +
