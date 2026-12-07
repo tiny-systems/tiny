@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/tools"
 )
 
 // TestSessionWritesOnlyItsOwnStatus: the Role lets a session's pod write
@@ -92,4 +93,70 @@ func TestSessionWritesOnlyItsOwnStatus(t *testing.T) {
 	if err := admin.Create(ctx, gen); err != nil {
 		t.Errorf("a generated s- name must pass: %v", err)
 	}
+}
+
+// TestSessionSendEndToEnd: session_send from s-a's pod, with that pod's
+// own rights, lands in s-a's status; s-b's pod can read it there. The real
+// CRD accepts the message and the policy lets it through.
+func TestSessionSendEndToEnd(t *testing.T) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("KUBEBUILDER_ASSETS not set; run via make test")
+	}
+	env := &envtest.Environment{}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	ctx := context.Background()
+	if err := Init(ctx, cfg, "bp", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	scheme := runtime.NewScheme()
+	if err := agentsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"s-a", "s-b"} {
+		if err := admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "bp"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	podClient := func(pod string) client.Client {
+		c := rest.CopyConfig(cfg)
+		c.Impersonate = rest.ImpersonationConfig{
+			UserName: "system:serviceaccount:bp:tiny-session",
+			Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:bp", "system:authenticated"},
+			Extra:    map[string][]string{"authentication.kubernetes.io/pod-name": {pod}},
+		}
+		cl, err := client.New(c, client.Options{Scheme: scheme})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cl
+	}
+	t.Setenv("TINY_SESSION_NAME", "s-a")
+	srv := &tools.Server{Client: podClient("s-a-agent-6d4f9c7b8-x2k9p"), Namespace: "bp"}
+	id, err := tools.SendForTest(ctx, srv, "s-b", "Review fix-login, please.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := &agentsv1.SessionList{}
+	if err := podClient("s-b-agent-7c9d8f6b5-q4w8z").List(ctx, list, client.InNamespace("bp")); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range list.Items {
+		if it.Name != "s-a" {
+			continue
+		}
+		for _, m := range it.Status.Sent {
+			if m.ID == id && m.To == "s-b" && m.Text == "Review fix-login, please." {
+				return
+			}
+		}
+	}
+	t.Fatalf("s-b can't see message %s from s-a", id)
 }

@@ -190,3 +190,10 @@ func stripControlKeepNewlines(s string) string {
 		return r
 	}, s)
 }
+
+// SendForTest calls session_send the way the MCP server would, for tests
+// outside this package that need the real path against an API server.
+func SendForTest(ctx context.Context, s *Server, to, text string) (string, error) {
+	_, out, err := s.sessionSend(ctx, nil, SendInput{To: to, Text: text})
+	return out.ID, err
+}
