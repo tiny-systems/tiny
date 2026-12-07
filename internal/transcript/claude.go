@@ -224,6 +224,9 @@ func claudeTool(name string, raw json.RawMessage) *Tool {
 		t.Verb, t.Target = "Asked a sub-agent to", short(str("description"), 100)
 		t.Detail = capText(str("prompt"), maxDetail)
 	default:
+		if peerStep(t, name, raw) {
+			break
+		}
 		t.Verb, t.Target = verbUsed, friendlyTool(name)
 		if len(raw) > 2 {
 			t.Detail = capText(string(raw), maxDetail)

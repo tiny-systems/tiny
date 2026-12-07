@@ -171,6 +171,9 @@ func geminiTool(name string, raw json.RawMessage) *Tool {
 	case "invoke_agent":
 		t.Verb, t.Target = "Started a sub-agent", short(str("name"), 80)
 	default:
+		if peerStep(t, name, raw) {
+			break
+		}
 		t.Verb, t.Target = verbUsed, friendlyTool(strings.TrimPrefix(name, "mcp_"))
 		if len(raw) > 2 {
 			t.Detail = capText(string(raw), maxDetail)

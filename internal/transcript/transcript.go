@@ -139,12 +139,35 @@ func hidden(name string) bool {
 		return true
 	}
 	for _, t := range []string{"ask_human", "await_answer", "show_user", "set_title", "expose_port", "session_create", "enable_store"} {
-		// Claude names MCP tools mcp__tiny__<tool>, gemini mcp_tiny_<tool>.
-		if strings.HasSuffix(name, "__"+t) || name == t || name == "mcp_tiny_"+t {
+		if isTinyTool(name, t) {
 			return true
 		}
 	}
 	return false
+}
+
+// isTinyTool says whether a call names one of tiny's own tools. Claude
+// names MCP tools mcp__tiny__<tool>, gemini mcp_tiny_<tool>.
+func isTinyTool(name, tool string) bool {
+	return strings.HasSuffix(name, "__"+tool) || name == tool || name == "mcp_tiny_"+tool
+}
+
+// peerStep describes a message to another session, or the wait for its
+// answer, in words instead of as a raw tool call. False for other tools.
+func peerStep(t *Tool, name string, raw json.RawMessage) bool {
+	var in map[string]any
+	_ = json.Unmarshal(raw, &in)
+	str := func(k string) string { v, _ := in[k].(string); return v }
+	switch {
+	case isTinyTool(name, "session_send"):
+		t.Verb, t.Target = "Messaged", short(str("to"), 80)
+		t.Detail = capText(str("text"), maxDetail)
+	case isTinyTool(name, "await_reply"):
+		t.Verb, t.Target = "Waited for a reply from", short(str("from"), 80)
+	default:
+		return false
+	}
+	return true
 }
 
 // blankTaskPrompt starts what the entrypoint tells an agent that was

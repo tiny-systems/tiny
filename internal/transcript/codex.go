@@ -96,7 +96,9 @@ func (l *Log) feedCodex(line []byte) {
 			l.add(Entry{ID: p.CallID, Kind: KindTool, At: at, Tool: codexPatch(p.Input)})
 			return
 		}
-		l.add(Entry{ID: p.CallID, Kind: KindTool, At: at, Tool: &Tool{Name: p.Name, Verb: verbUsed, Target: friendlyTool(p.Name), Detail: capText(p.Input, maxDetail)}})
+		t := &Tool{Name: p.Name, Verb: verbUsed, Target: friendlyTool(p.Name), Detail: capText(p.Input, maxDetail)}
+		peerStep(t, p.Name, json.RawMessage(p.Input))
+		l.add(Entry{ID: p.CallID, Kind: KindTool, At: at, Tool: t})
 	case "response_item:function_call_output", "response_item:custom_tool_call_output":
 		out, failed := codexOutput(p.Output)
 		l.result(p.CallID, out, failed)
@@ -191,6 +193,9 @@ func codexTool(name, args string) *Tool {
 		p, _ := in["path"].(string)
 		t.Verb, t.Target = "Looked at", rel(p)
 	default:
+		if peerStep(t, name, json.RawMessage(args)) {
+			break
+		}
 		t.Verb, t.Target = verbUsed, friendlyTool(name)
 		if len(args) > 2 {
 			t.Detail = capText(args, maxDetail)

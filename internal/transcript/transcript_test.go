@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -111,5 +112,19 @@ func TestBlankTaskPromptIsNotShown(t *testing.T) {
 	l.add(Entry{Kind: KindYou, Text: "Fix the login page"})
 	if len(l.Entries) != 1 || l.Entries[0].Text != "Fix the login page" {
 		t.Fatalf("entries %+v", l.Entries)
+	}
+}
+
+func TestPeerStepsReadAsWords(t *testing.T) {
+	send := claudeTool("mcp__tiny__session_send", json.RawMessage(`{"to":"codex-reviewer","text":"Review fix-login."}`))
+	if send.Verb != "Messaged" || send.Target != "codex-reviewer" || send.Detail != "Review fix-login." {
+		t.Fatalf("send: %+v", send)
+	}
+	wait := claudeTool("mcp__tiny__await_reply", json.RawMessage(`{"from":"codex-reviewer","id":"m-1"}`))
+	if wait.Verb != "Waited for a reply from" || wait.Target != "codex-reviewer" {
+		t.Fatalf("wait: %+v", wait)
+	}
+	if other := claudeTool("mcp__github__create_issue", json.RawMessage(`{}`)); other.Verb != verbUsed {
+		t.Fatalf("other MCP tools keep the generic words: %+v", other)
 	}
 }
