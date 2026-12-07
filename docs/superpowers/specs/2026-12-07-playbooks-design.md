@@ -155,7 +155,7 @@ From anywhere it becomes one approval:
      `tinysystems.io/run=<id>` and `tinysystems.io/role=<role>`, each
      with its agent, model and the seat memory;
    - creates one Question per human seat, with the verdict options and
-     the deadline, addressed to the team.
+     the deadline, addressed with `spec.for` (see "Reaching people").
 
 ### During a run
 
@@ -213,6 +213,34 @@ lead; not yet against a compromised seat peeking.
   session in the namespace). Hiding them needs the agent container
   without the session account, which also carries inbox delivery today;
   that is later work.
+
+### Reaching people
+
+No agent per person: each person needs a client (app, CLI, phone page).
+Questions are objects in the greenhouse; a client answers with its
+person's credentials.
+
+- **`spec.for` on a Question** (new, optional): a list of usernames
+  and/or groups (`group:reviewers`, matched against Kubernetes groups in
+  `userInfo`). Empty means anyone, as today. A client shows, lists first
+  and notifies only questions meant for its person (or for anyone).
+- **The answered-by policy also enforces `spec.for`**: an answer from a
+  user not listed (by name or group) is refused at admission.
+- **A playbook's human seat** names who may take it: `for: [anna, group:reviewers]`;
+  the starter may change it per run. Unset means anyone with access.
+- **Not reached vs abstained.** At the deadline, an unanswered human seat
+  counts as an abstention, but the run view says "not reached" when no
+  client of a listed person showed the question (clients record a
+  `status.seenBy` entry when they first display it, written with the
+  person's credentials), and "abstained" when it was seen and left
+  unanswered.
+- **Desktop notification** (my call, cheap): the app posts a macOS
+  notification for a new question meant for its person, beside the
+  existing phone push.
+- **Later, not v1: in-greenhouse push sender.** A small opt-in workload
+  in the company's cluster holding teammates' phone push subscriptions,
+  so people whose Mac is off still get notified. Today phone push goes
+  out from the person's own Mac and only while its app is running.
 
 ### Ending
 
@@ -280,6 +308,8 @@ lead; not yet against a compromised seat peeking.
   a documented limit for now.
 - No quorum (or a tie) means "no decision", shown with the tally.
 - No central server; the company cluster is the shared greenhouse.
+- Questions get an addressee (`spec.for`), and the run view tells "not
+  reached" from "abstained". The in-greenhouse push sender comes later.
 
 ## My calls (correct any)
 
