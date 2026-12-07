@@ -129,6 +129,12 @@ type SessionSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self.all(t, has(t.key) && t.key != '')",message="each toleration needs a key; wildcard tolerations are refused"
 	// +optional
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// Playbook is set on the lead session of a playbook run, by the client
+	// that started it (a human's credentials). Seats and clients read the
+	// roster, the clock and the deciding rule from here.
+	// +optional
+	Playbook *PlaybookRun `json:"playbook,omitempty"`
 }
 
 // MCPServer is an extra MCP server the agent registers next to tiny's own.
@@ -277,6 +283,15 @@ type SessionStatus struct {
 	// +optional
 	// +kubebuilder:validation:MaxItems=20
 	Sent []PeerMessage `json:"sent,omitempty"`
+	// Verdict is this session's vote when it is a seat in a playbook run.
+	// +optional
+	Verdict *Verdict `json:"verdict,omitempty"`
+	// Run is the lead's state of its playbook run.
+	// +optional
+	Run *RunState `json:"run,omitempty"`
+	// RunSent counts the messages this session sent inside its run.
+	// +optional
+	RunSent int32 `json:"runSent,omitempty"`
 }
 
 // PeerMessage is one message from a session to another.
@@ -296,6 +311,115 @@ type PeerMessage struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9-]{0,62}$`
 	InReplyTo string      `json:"inReplyTo,omitempty"`
 	At        metav1.Time `json:"at"`
+}
+
+// PlaybookRun is one run of a playbook, as its starter approved it.
+type PlaybookRun struct {
+	// Name of the playbook.
+	// +kubebuilder:validation:MaxLength=40
+	Name string `json:"name"`
+	// Input the run is about: a PR reference or text.
+	// +kubebuilder:validation:MaxLength=8000
+	// +optional
+	Input string `json:"input,omitempty"`
+	// Definition is the playbook source as resolved when the run started.
+	// +kubebuilder:validation:MaxLength=64000
+	// +optional
+	Definition string `json:"definition,omitempty"`
+	// StartedAt starts the run's clock.
+	StartedAt metav1.Time `json:"startedAt"`
+	// MaxMinutes is the hard stop, counted from StartedAt.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1440
+	MaxMinutes int32 `json:"maxMinutes"`
+	// Quorum is how many votes the winning option needs.
+	// +kubebuilder:validation:Minimum=1
+	Quorum int32 `json:"quorum"`
+	// Rounds of rebuttal the playbook allows.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=3
+	// +optional
+	Rounds int32 `json:"rounds,omitempty"`
+	// Seats of the run, agents and people.
+	// +kubebuilder:validation:MaxItems=12
+	// +optional
+	Seats []RunSeat `json:"seats,omitempty"`
+}
+
+// RunSeat is one vote in a run: an agent session or a teammate's question.
+type RunSeat struct {
+	// Name of the seat's session, or of its question for a human seat.
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+	// Role in the playbook, e.g. reviewer.
+	// +kubebuilder:validation:MaxLength=40
+	Role string `json:"role"`
+	// +optional
+	Agent string `json:"agent,omitempty"`
+	// +optional
+	Model string `json:"model,omitempty"`
+	// Weight counts as that many votes.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
+	// +kubebuilder:default=1
+	// +optional
+	Weight int32 `json:"weight,omitempty"`
+	// Human marks a teammate's seat.
+	// +optional
+	Human bool `json:"human,omitempty"`
+	// For names who may take a human seat (usernames or group:<name>).
+	// +kubebuilder:validation:MaxItems=20
+	// +optional
+	For []string `json:"for,omitempty"`
+	// ClosesAt is a human seat's deadline.
+	// +optional
+	ClosesAt *metav1.Time `json:"closesAt,omitempty"`
+}
+
+// Verdict is a seat's vote, written by the seat's own pod.
+type Verdict struct {
+	// +kubebuilder:validation:MaxLength=64
+	Decision string `json:"decision"`
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	Confidence int32 `json:"confidence"`
+	// +kubebuilder:validation:MaxItems=30
+	// +optional
+	Findings []Finding `json:"findings,omitempty"`
+	// Round the verdict answers; a revision replaces the earlier one.
+	// +optional
+	Round int32 `json:"round,omitempty"`
+	At    metav1.Time `json:"at"`
+}
+
+// Finding is one problem a seat found.
+type Finding struct {
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	File string `json:"file,omitempty"`
+	// +optional
+	Line int32 `json:"line,omitempty"`
+	// +kubebuilder:validation:MaxLength=2000
+	Problem string `json:"problem"`
+}
+
+// RunState is the lead's own account of its run. Clients recompute the
+// tally from the seats; this is narration plus the outcome.
+type RunState struct {
+	// +optional
+	Round int32 `json:"round,omitempty"`
+	// +kubebuilder:validation:Enum="";decided;no-decision;timeout
+	// +optional
+	Outcome string `json:"outcome,omitempty"`
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Decision string `json:"decision,omitempty"`
+	// +kubebuilder:validation:MaxLength=8000
+	// +optional
+	Summary string `json:"summary,omitempty"`
+	// +kubebuilder:validation:MaxLength=8000
+	// +optional
+	Comment string `json:"comment,omitempty"`
 }
 
 // MaxSent is how many sent messages a session keeps in its status.

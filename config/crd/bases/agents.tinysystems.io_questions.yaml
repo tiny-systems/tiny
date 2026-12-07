@@ -76,10 +76,29 @@ spec:
                     - exposePort
                     - createSession
                     - enableFeature
+                    - runPlaybook
+                    - addSeats
+                    - postComment
                     type: string
                 required:
                 - type
                 type: object
+              closesAt:
+                description: |-
+                  ClosesAt is the deadline; an answer after it counts for nothing in
+                  a playbook run.
+                format: date-time
+                type: string
+              for:
+                description: |-
+                  For addresses the question: usernames or group:<name>. Empty means
+                  anyone with access to the greenhouse. An admission policy refuses an
+                  answer from anyone not listed.
+                items:
+                  pattern: ^(group:)?[A-Za-z0-9@._:-]{1,253}$
+                  type: string
+                maxItems: 20
+                type: array
               options:
                 description: Options offered as one-press answers. Empty means free
                   text.
@@ -142,6 +161,14 @@ spec:
                   what it did (a URL, a session name) or the error it hit. The sidecar
                   hands this back to the waiting agent.
                 type: string
+              seenBy:
+                description: |-
+                  SeenBy lists the people whose client showed the question, each
+                  written by that person's own client.
+                items:
+                  type: string
+                maxItems: 50
+                type: array
             type: object
         type: object
     served: true
