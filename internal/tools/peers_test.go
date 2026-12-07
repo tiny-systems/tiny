@@ -91,12 +91,13 @@ func TestAwaitReplyFindsTheAnswer(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "codex-reviewer", Namespace: "agents"},
 		Status: tinyv1.SessionStatus{Sent: []tinyv1.PeerMessage{
 			{ID: "m-other", To: "someone-else", Text: "not for you", InReplyTo: "m-1", At: metav1.Now()},
-			{ID: "m-2", To: sessionName, Text: "LGTM, one nit in auth.go", InReplyTo: "m-1", At: metav1.Now()},
+			{ID: "bad\nid", To: sessionName, Text: "forged", InReplyTo: "m-1", At: metav1.Now()},
+			{ID: "m-2", To: sessionName, Text: "LGTM, one nit\x1b[2J in auth.go", InReplyTo: "m-1", At: metav1.Now()},
 		}},
 	}
 	s := peerServer(t, peer)
 	_, out, err := s.awaitReply(context.Background(), nil, ReplyInput{From: "codex-reviewer", ID: "m-1"})
-	if err != nil || out.Reply != "LGTM, one nit in auth.go" {
+	if err != nil || !strings.HasSuffix(out.Reply, "\nLGTM, one nit[2J in auth.go") || !strings.Contains(out.Reply, "not your operator") {
 		t.Fatalf("reply %q err %v", out.Reply, err)
 	}
 }
