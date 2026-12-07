@@ -228,8 +228,8 @@ func (p *Playbook) Validate() error {
 		if !roleRe.MatchString(g.Role) {
 			return fmt.Errorf("seats: role %q: lowercase letters, digits and dashes", g.Role)
 		}
-		if g.Count < 1 {
-			return fmt.Errorf("seats: role %s needs a count of at least 1", g.Role)
+		if g.Count < 1 || g.Count > MaxSeats {
+			return fmt.Errorf("seats: role %s count %d: between 1 and %d", g.Role, g.Count, MaxSeats)
 		}
 		if g.Weight < 1 || g.Weight > 10 {
 			return fmt.Errorf("seats: role %s weight %d: between 1 and 10", g.Role, g.Weight)
@@ -328,6 +328,9 @@ func (p *Playbook) Apply(o Options) (*Playbook, error) {
 	q := *p
 	q.Seats = make([]SeatGroup, len(p.Seats))
 	copy(q.Seats, p.Seats)
+	if o.Seats > MaxSeats || o.Seats < 0 || o.Quorum < 0 || o.Quorum > 10*MaxSeats {
+		return nil, fmt.Errorf("seats: a run has at most %d seats and a quorum of at most their weight", MaxSeats)
+	}
 	if o.Seats > 0 {
 		cur := q.AgentSeats()
 		if o.Seats > cur { // the first agent group grows

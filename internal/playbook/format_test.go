@@ -74,6 +74,7 @@ func TestValidateRejects(t *testing.T) {
 		"one option":      {"options: [yes, no]", "options: [yes]", "options"},
 		"bad name":        {"name: t", "name: Review Panel", "name"},
 		"bad ending":      {"ending: advice", "ending: merge", "ending"},
+		"overflowing count": {"    pick: [claude, codex]\n", "    pick: [claude, codex]\n  - role: more\n    count: 9223372036854775807\n    pick: [gemini]\n", "seats: role more"},
 		"bad pick model":  {"pick: [claude, codex]", "pick: [claude, \"codex:\"]", "pick"},
 	}
 	for name, c := range cases {
@@ -113,6 +114,9 @@ func TestApplyOverrides(t *testing.T) {
 	}
 	if p.AgentSeats() != 4 {
 		t.Error("Apply changed the original")
+	}
+	if _, err := p.Apply(Options{Seats: 1<<63 - 1}); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("huge seat override: %v", err)
 	}
 	if _, err := p.Apply(Options{Quorum: 9}); err == nil {
 		t.Error("quorum 9 of 5 accepted")
