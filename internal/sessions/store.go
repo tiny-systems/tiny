@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -125,6 +126,9 @@ type Store struct {
 	Profile string
 	// commands caches command sessions' exit codes for the fleet screen.
 	commands commandCache
+	// me is who this client is on the cluster, asked once (see Me).
+	meMu sync.Mutex
+	me   *Identity
 }
 
 // Snapshot is one consistent read of the fleet.
@@ -372,10 +376,17 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: questionName}, q); err != nil {
 		return fmt.Errorf("get question %s: %w", questionName, err)
 	}
+	id, err := s.Me(ctx)
+	if err != nil {
+		return err
+	}
+	if !id.Matches(q.Spec.For) {
+		return fmt.Errorf("this question is for %s; you're signed in as %s", strings.Join(q.Spec.For, ", "), id.Username)
+	}
 	now := metav1.Now()
 	q.Status.Answer = answer
 	q.Status.AnsweredAt = &now
-	q.Status.AnsweredBy = "tiny"
+	q.Status.AnsweredBy = id.Username
 	if q.Spec.Action != nil && !q.Status.ActionDone {
 		if agentsv1.AllowsAction(answer) {
 			result, err := actions.Execute(ctx, s.Kube.Client, q)
@@ -772,9 +783,20 @@ func (s *Store) ClearAttention(ctx context.Context, session string) {
 			continue
 		}
 		q.Status.Answer = "seen"
-		q.Status.AnsweredBy = "attach"
+		q.Status.AnsweredBy = s.signer(ctx)
 		_ = s.Kube.Client.Status().Update(ctx, q)
 	}
+}
+
+// signer is the name housekeeping answers carry: this client's verified
+// username, or none when it can't be told (the policy accepts an unsigned
+// answer, never a wrongly signed one).
+func (s *Store) signer(ctx context.Context) string {
+	id, err := s.Me(ctx)
+	if err != nil {
+		return ""
+	}
+	return id.Username
 }
 
 // ClearPermissions resolves a session's open permission cards when the
@@ -791,7 +813,7 @@ func (s *Store) ClearPermissions(ctx context.Context, session string) {
 			continue
 		}
 		q.Status.Answer = "answered in the terminal"
-		q.Status.AnsweredBy = "attach"
+		q.Status.AnsweredBy = s.signer(ctx)
 		_ = s.Kube.Client.Status().Update(ctx, q)
 	}
 }

@@ -167,3 +167,49 @@ metadata:
 spec:
   policyName: tiny-session-name
   validationActions: ["Deny"]
+---
+# Answers carry a verified name. Whoever writes an answer must sign it with
+# their own username (so a playbook run shows who really voted), an
+# addressed question (spec.for) takes answers only from the people or
+# groups it names, and a client marks a question seen only for its own
+# person. Applies to every writer: sessions can't write question status.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-question-answer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["questions/status"]
+        operations: ["UPDATE"]
+  variables:
+    - name: signed
+      expression: >-
+        has(object.status) && has(object.status.answeredBy) && object.status.answeredBy != '' &&
+        !(has(oldObject.status) && has(oldObject.status.answeredBy) &&
+          oldObject.status.answeredBy == object.status.answeredBy)
+  validations:
+    - expression: >-
+        !variables.signed || object.status.answeredBy == request.userInfo.username
+      message: "an answer must be signed with the answering user's own name"
+    - expression: >-
+        !variables.signed || !has(object.spec.for) || size(object.spec.for) == 0 ||
+        object.spec.for.exists(f, f == request.userInfo.username ||
+          (f.startsWith('group:') && f.substring(6) in request.userInfo.groups))
+      message: "this question is addressed to someone else"
+    - expression: >-
+        !has(object.status) || !has(object.status.seenBy) ||
+        object.status.seenBy.all(u, u == request.userInfo.username ||
+          (has(oldObject.status) && has(oldObject.status.seenBy) && u in oldObject.status.seenBy))
+      message: "you can only mark a question seen for yourself"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-question-answer
+spec:
+  policyName: tiny-question-answer
+  validationActions: ["Deny"]

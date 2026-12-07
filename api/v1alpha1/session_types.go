@@ -388,7 +388,7 @@ type Verdict struct {
 	Findings []Finding `json:"findings,omitempty"`
 	// Round the verdict answers; a revision replaces the earlier one.
 	// +optional
-	Round int32 `json:"round,omitempty"`
+	Round int32       `json:"round,omitempty"`
 	At    metav1.Time `json:"at"`
 }
 
