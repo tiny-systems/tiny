@@ -81,4 +81,15 @@ func TestSessionWritesOnlyItsOwnStatus(t *testing.T) {
 	if err := write("s-a"); err != nil {
 		t.Fatalf("its own status must stay writable: %v", err)
 	}
+	// Names that could make a pod name pass for another session's.
+	for _, n := range []string{"s-a-agent-abcde", strings.Repeat("a", 41)} {
+		err := admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "bp"}})
+		if err == nil || !strings.Contains(err.Error(), "at most 40 characters") {
+			t.Errorf("%s: want the name refused, got %v", n, err)
+		}
+	}
+	gen := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{GenerateName: "s-", Namespace: "bp"}}
+	if err := admin.Create(ctx, gen); err != nil {
+		t.Errorf("a generated s- name must pass: %v", err)
+	}
 }

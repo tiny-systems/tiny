@@ -92,6 +92,9 @@ func (s *Server) sessionCreate(ctx context.Context, _ *mcp.CallToolRequest, in C
 	if strings.TrimSpace(in.Task) == "" {
 		return nil, CreateOutput{}, fmt.Errorf("task is required")
 	}
+	if n := strings.TrimSpace(in.Name); len(n) > 40 || strings.Contains(n, "-agent-") {
+		return nil, CreateOutput{}, fmt.Errorf("name %q: at most 40 characters, without \"-agent-\"; or omit it for a generated one", n)
+	}
 	agent := strings.ToLower(strings.TrimSpace(in.Agent))
 	switch agent {
 	case "", "claude", "codex", "gemini":

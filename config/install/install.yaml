@@ -134,3 +134,36 @@ metadata:
 spec:
   policyName: tiny-session-own-status
   validationActions: ["Deny"]
+---
+# What makes the pod-name check above sound: a Session's pod is
+# <name>-agent-<hash>-<suffix>, and Kubernetes cuts generated pod names
+# past 63 characters. Names of at most 40 characters are never cut, and a
+# name without "-agent-" can't produce a pod name that reads as another
+# Session's. Applies to every creator, people included.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-session-name
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions"]
+        operations: ["CREATE"]
+  validations:
+    - expression: >-
+        (!has(object.metadata.name) || object.metadata.name == '' ||
+          (size(object.metadata.name) <= 40 && !object.metadata.name.contains('-agent-'))) &&
+        (!has(object.metadata.generateName) || object.metadata.generateName == '' ||
+          (size(object.metadata.generateName) <= 34 && !object.metadata.generateName.contains('-agent-')))
+      message: "a session name must be at most 40 characters and must not contain \"-agent-\""
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-session-name
+spec:
+  policyName: tiny-session-name
+  validationActions: ["Deny"]
