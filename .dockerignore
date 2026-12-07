@@ -16,3 +16,6 @@
 # The tiny CLI go:embeds the runtime manifests.
 !config/crd/bases/*.yaml
 !config/install/*.yaml
+
+# Playbooks are embedded in every binary that imports config.
+!config/playbooks/*.yaml
