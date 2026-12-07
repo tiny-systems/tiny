@@ -1414,6 +1414,9 @@ func (s *Store) PublishSessionSecret(ctx context.Context, session string, data m
 
 // ListOutbox names the pending bundles in a session pod's outbox.
 func (s *Store) ListOutbox(ctx context.Context, pod string) ([]string, error) {
+	if err := s.refuseSeatPod(ctx, pod); err != nil {
+		return nil, err
+	}
 	var out strings.Builder
 	err := s.execStream(ctx, pod, agentContainer,
 		[]string{"sh", "-c", "ls /workspace/outbox/*.bundle 2>/dev/null || true"},
@@ -1434,6 +1437,9 @@ func (s *Store) ListOutbox(ctx context.Context, pod string) ([]string, error) {
 // The original stays put: AckOutboxBundle retires it only after its
 // branch reaches GitHub, so a failed push re-exports on the next run.
 func (s *Store) FetchOutboxBundle(ctx context.Context, pod, name, localPath string) error {
+	if err := s.refuseSeatPod(ctx, pod); err != nil {
+		return err
+	}
 	if !bundleNameOK.MatchString(name) {
 		return fmt.Errorf("bundle name %q is not a valid outbox name", name)
 	}

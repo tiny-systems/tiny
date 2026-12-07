@@ -103,6 +103,9 @@ func (s *Store) MarkHandoffComplete(ctx context.Context, pod string) error {
 // is copied: the history is rebuilt here from a bundle (see pullsafe.go).
 // On any error, what was pulled is removed.
 func (s *Store) PullTree(ctx context.Context, pod, srcDir, dest string, progress func(file string)) (res PullResult, err error) {
+	if err := s.refuseSeatPod(ctx, pod); err != nil {
+		return res, err
+	}
 	if err := emptyOrAbsent(dest); err != nil {
 		return res, err
 	}

@@ -117,6 +117,7 @@ Your cluster, your keys, your repos.`,
 		newBroadcastCmd(),
 		newExportCmd(),
 		newUpgradeCmd(),
+		newPlaybookCmd(),
 	)
 	err := root.Execute()
 	var exit ExitError

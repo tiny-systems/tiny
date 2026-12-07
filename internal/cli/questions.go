@@ -44,6 +44,9 @@ type questionOut struct {
 	// ("notification"); the latter appear only with --all.
 	Reason string `json:"reason"`
 	Answer string `json:"answerCommand"`
+	// Does is what allowing a playbook action will do, computed by this
+	// client from the action itself rather than from the agent's text.
+	Does string `json:"does,omitempty"`
 }
 
 func newQuestionsCmd() *cobra.Command {
@@ -91,7 +94,12 @@ func newQuestionsCmd() *cobra.Command {
 				if !all && q.Spec.Reason == "notification" {
 					return
 				}
+				does, err := store.DescribeAction(ctx, q)
+				if err != nil {
+					does = "can't be carried out: " + err.Error()
+				}
 				out = append(out, questionOut{
+					Does: does,
 					Name: q.Name, Session: session, Text: q.Spec.Text,
 					Options: q.Spec.Options, Origin: origins[session],
 					Reason:  orDefaultStr(q.Spec.Reason, "tool"),
@@ -124,6 +132,9 @@ func newQuestionsCmd() *cobra.Command {
 				fmt.Printf("  %s %s %s\n", styleWarn.Render("✳"), styleTitle.Render(q.Name),
 					styleSubtle.Render(q.Session+" · "+shortDur(q.AgeSecs)))
 				fmt.Printf("    %s\n", firstLine(q.Text, 100))
+				if q.Does != "" {
+					fmt.Printf("    %s %s\n", styleKey.Render("allowing it will:"), q.Does)
+				}
 				if len(q.Options) > 0 {
 					fmt.Printf("    %s %s\n", styleKey.Render("options:"), joinNames(q.Options))
 				}
