@@ -21,8 +21,8 @@ import (
 // manifests went in and which tiny release carried them. MissingFields only
 // sees CRD fields; the stamp also catches a changed policy or role.
 const (
-	stampHashKey    = "agents.tinysystems.io/runtime-hash"
-	stampVersionKey = "agents.tinysystems.io/runtime-version"
+	StampHashKey    = "agents.tinysystems.io/runtime-hash"
+	StampVersionKey = "agents.tinysystems.io/runtime-version"
 	modulePath      = "github.com/tiny-systems/tiny"
 )
 
@@ -101,7 +101,7 @@ func ManifestHash() string {
 }
 
 func stampAnnotations(v string) map[string]string {
-	return map[string]string{stampHashKey: ManifestHash(), stampVersionKey: v}
+	return map[string]string{StampHashKey: ManifestHash(), StampVersionKey: v}
 }
 
 // ReadStamp reads the namespace's stamp. ok is false when the namespace
@@ -114,7 +114,7 @@ func ReadStamp(ctx context.Context, k *kube.Client) (Stamp, bool) {
 		return Stamp{}, false
 	}
 	a := ns.GetAnnotations()
-	return Stamp{Hash: a[stampHashKey], Version: a[stampVersionKey]}, true
+	return Stamp{Hash: a[StampHashKey], Version: a[StampVersionKey]}, true
 }
 
 // Outdated reports whether this binary carries a newer runtime than the
