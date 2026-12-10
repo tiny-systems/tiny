@@ -30,6 +30,10 @@ type PlaybookInfo struct {
 	MaxMinutes int      `json:"maxMinutes"`
 	// Error is why a team playbook can't be used; it is still listed.
 	Error string `json:"error,omitempty"`
+	// Unready says, one line per assistant, why this greenhouse can't run
+	// it yet (a missing sign-in, a host the allow-list lacks): the refusal
+	// Check would give, shown before anyone picks it.
+	Unready []string `json:"unready,omitempty"`
 }
 
 // Playbooks lists the built-in playbooks and the greenhouse's own.
@@ -39,6 +43,7 @@ func (c *Client) Playbooks(ctx context.Context) ([]PlaybookInfo, error) {
 		return nil, err
 	}
 	var out []PlaybookInfo
+	ready := map[string]error{} // asked once per assistant
 	for _, e := range playbook.Library(team) {
 		info := PlaybookInfo{Name: e.Name, Team: e.Team}
 		if e.Err != nil {
@@ -55,6 +60,16 @@ func (c *Client) Playbooks(ctx context.Context) ([]PlaybookInfo, error) {
 			a, _ := playbook.SplitPick(pick)
 			if !slices.Contains(info.Assistants, a) {
 				info.Assistants = append(info.Assistants, a)
+			}
+		}
+		for _, a := range info.Assistants {
+			err, ok := ready[a]
+			if !ok {
+				err = c.AgentReady(ctx, a)
+				ready[a] = err
+			}
+			if err != nil {
+				info.Unready = append(info.Unready, err.Error())
 			}
 		}
 		out = append(out, info)
@@ -85,8 +100,20 @@ func (c *Client) CheckRun(ctx context.Context, r RunRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if plan.Playbook.Input == playbook.InputPR {
+		pr, err := sessions.ParsePR(plan.Input)
+		if err != nil {
+			return "", err
+		}
+		if err := reachPR(ctx, pr); err != nil {
+			return "", err
+		}
+	}
 	return plan.Summary, nil
 }
+
+// reachPR is sessions.ReachPR, replaceable in tests.
+var reachPR = sessions.ReachPR
 
 // StartRun checks the run again and starts it, returning the run's id (its
 // lead helper's name). A PR is fetched with this computer's git access and

@@ -95,3 +95,22 @@ func TestFetchPRNoAccess(t *testing.T) {
 		t.Error("git may prompt for a password")
 	}
 }
+
+func TestReachPR(t *testing.T) {
+	bare, _ := prFixture(t)
+	old := cloneURL
+	cloneURL = func(PR) string { return bare }
+	t.Cleanup(func() { cloneURL = old })
+	if err := ReachPR(t.Context(), PR{"o", "r", 7}); err != nil {
+		t.Fatalf("PR 7 exists: %v", err)
+	}
+	err := ReachPR(t.Context(), PR{"o", "r", 8})
+	if err == nil || !strings.Contains(err.Error(), "o/r has no pull request #8") {
+		t.Fatalf("missing PR: err = %v", err)
+	}
+	cloneURL = func(PR) string { return filepath.Join(t.TempDir(), "missing.git") }
+	err = ReachPR(t.Context(), PR{"o", "r", 7})
+	if err == nil || !strings.Contains(err.Error(), "couldn't reach PR o/r#7 with your git access") {
+		t.Fatalf("no access: err = %v", err)
+	}
+}

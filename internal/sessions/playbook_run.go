@@ -93,7 +93,7 @@ func (s *Store) PlanRun(ctx context.Context, o RunOpts) (*RunPlan, error) {
 		}
 	}
 	for _, a := range agents {
-		if err := s.agentReady(ctx, a); err != nil {
+		if err := s.AgentReady(ctx, a); err != nil {
 			return nil, err
 		}
 	}
@@ -121,12 +121,12 @@ func (s *Store) PlanRun(ctx context.Context, o RunOpts) (*RunPlan, error) {
 	return &RunPlan{Playbook: p, Source: src, Input: o.Input, Summary: summary, MemoryNeeded: need}, nil
 }
 
-// agentReady refuses an assistant the greenhouse can't run: a seat
+// AgentReady refuses an assistant the greenhouse can't run: a seat
 // without a login sits on its sign-in screen and never votes. Claude isn't
 // checked, since it may sign in through the gateway or federation instead
 // of a stored token; the lead is Claude, so a missing Claude login shows
 // at once.
-func (s *Store) agentReady(ctx context.Context, agent string) error {
+func (s *Store) AgentReady(ctx context.Context, agent string) error {
 	if missing := s.MissingAgentHosts(ctx, agent); len(missing) > 0 {
 		return fmt.Errorf("the greenhouse's allow-list lacks hosts %s needs (%s); allow them in Settings or pick another agent",
 			agent, strings.Join(missing, ", "))

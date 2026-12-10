@@ -1,12 +1,15 @@
 package fleet
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -123,5 +126,52 @@ func TestForMe(t *testing.T) {
 		if got := c.ForMe(t.Context(), q); got != tc.want {
 			t.Errorf("ForMe(%v) = %v, want %v", tc.for_, got, tc.want)
 		}
+	}
+}
+
+// Check looks the PR up with this computer's git access, so a PR it can't
+// reach is refused before anything starts.
+func TestCheckRunRefusesAPullRequestItCantReach(t *testing.T) {
+	src, err := config.Playbooks.ReadFile("playbooks/review-panel.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := strings.NewReplacer("name: review-panel", "name: pairs", "count: 4", "count: 2",
+		"pick: [claude:opus, codex, gemini, claude:sonnet]", "pick: [claude, claude]",
+		"quorum: 3", "quorum: 2").Replace(string(src))
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: playbook.TeamConfigMap},
+		Data: map[string]string{"pairs.yaml": def}}
+	var asked string
+	old := reachPR
+	reachPR = func(_ context.Context, pr sessions.PR) error {
+		asked = pr.String()
+		return errors.New("o/r has no pull request #9")
+	}
+	t.Cleanup(func() { reachPR = old })
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n"},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")}}}
+	req := RunRequest{Playbook: "pairs", Input: "https://github.com/o/r/pull/9"}
+	_, err = runClient(t, cm, node).CheckRun(t.Context(), req)
+	if err == nil || !strings.Contains(err.Error(), "no pull request #9") || asked != "o/r#9" {
+		t.Fatalf("err = %v, asked %q; want the PR looked up and refused", err, asked)
+	}
+}
+
+// Each playbook says up front which of its assistants this greenhouse
+// can't run, the same refusal Check would give.
+func TestPlaybooksSayWhichAssistantsCantRunHere(t *testing.T) {
+	env := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "tiny-agent-env"},
+		Data: map[string][]byte{"OPENAI_API_KEY": []byte("k")}}
+	list, err := runClient(t, env).Playbooks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list, func(p PlaybookInfo) bool { return p.Name == "council" })
+	if i < 0 {
+		t.Fatal("no council")
+	}
+	got := strings.Join(list[i].Unready, " | ")
+	if len(list[i].Unready) != 1 || !strings.Contains(got, "signed in to Gemini") {
+		t.Fatalf("council unready = %q, want Gemini only (Codex has a key)", got)
 	}
 }

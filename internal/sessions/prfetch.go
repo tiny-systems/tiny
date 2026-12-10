@@ -89,3 +89,22 @@ func FetchPR(ctx context.Context, pr PR, dir string) (string, error) {
 	}
 	return strings.TrimPrefix(head, "origin/"), nil
 }
+
+// ReachPR checks, without cloning, that the person's git access can see a
+// PR: the repository answers and has the pull request. Check runs it so a
+// private repo or a wrong number fails before anything starts.
+func ReachPR(ctx context.Context, pr PR) error {
+	ref := fmt.Sprintf("refs/pull/%d/head", pr.Number)
+	cmd := exec.CommandContext(ctx, "git", "-c", "credential.interactive=never", "ls-remote", cloneURL(pr), ref)
+	cmd.Env = gitEnv()
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		lines := strings.Split(strings.TrimSpace(errOut.String()+"\n"+err.Error()), "\n")
+		return fmt.Errorf("couldn't reach PR %s with your git access: %s", pr, strings.TrimSpace(lines[0]))
+	}
+	if !strings.Contains(out.String(), ref) {
+		return fmt.Errorf("%s/%s has no pull request #%d", pr.Owner, pr.Repo, pr.Number)
+	}
+	return nil
+}
