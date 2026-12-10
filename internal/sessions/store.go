@@ -56,9 +56,11 @@ func (s *Store) Target() string {
 type Row struct {
 	Name   string
 	Parent string // spawning session, when this one was born via session_create
-	Depth  int    // 0 for roots; children indent under their parent
-	Phase  string
-	Title  string // the agent's declared intent (status.title)
+	// Channel is the helper's home channel; "" for a direct helper.
+	Channel string
+	Depth   int // 0 for roots; children indent under their parent
+	Phase   string
+	Title   string // the agent's declared intent (status.title)
 	// DisplayName is what to call the session: the operator's own name for it
 	// (DisplayNameAnnotation), else the agent's name for its conversation
 	// (status.conversationName). Empty when neither exists yet.
@@ -291,6 +293,7 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 		snap.Rows = append(snap.Rows, Row{
 			Name:        se.Name,
 			Parent:      se.Labels["tinysystems.io/parent"],
+			Channel:     se.Labels[workload.ChannelLabel],
 			Phase:       phase,
 			Title:       se.Status.Title,
 			DisplayName: humanName(&se),
@@ -506,6 +509,10 @@ type CreateOpts struct {
 	// IdleSleep is minutes of waiting before the session sleeps; nil is
 	// the default, 0 never.
 	IdleSleep *int32
+	// Channel makes the session a helper in that channel: it is labeled
+	// with it and its task starts with the channel's brief. A missing or
+	// archived channel refuses the create.
+	Channel string
 	// Labels and Annotations go on the Session (playbook runs tie their
 	// sessions together with them).
 	Labels      map[string]string
@@ -519,6 +526,18 @@ type CreateOpts struct {
 }
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
+	if o.Channel != "" {
+		ch, err := s.channel(ctx, o.Channel)
+		if err != nil {
+			return nil, err
+		}
+		o.Task = ChannelBrief(*ch) + o.Task
+		o.Labels = maps.Clone(o.Labels)
+		if o.Labels == nil {
+			o.Labels = map[string]string{}
+		}
+		o.Labels[workload.ChannelLabel] = o.Channel
+	}
 	se := &agentsv1.Session{
 		ObjectMeta: metav1.ObjectMeta{Namespace: s.Kube.Namespace},
 		Spec:       agentsv1.SessionSpec{Task: o.Task, Repo: o.Repo, Image: o.Image, Agent: o.Agent, Model: o.Model},

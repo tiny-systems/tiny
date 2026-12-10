@@ -57,6 +57,9 @@ const (
 	// SessionLabel marks a session's pods and questions — the one label
 	// every selector in the system uses.
 	SessionLabel = "tinysystems.io/session"
+	// ChannelLabel on a Session names its home channel; none means a
+	// direct helper.
+	ChannelLabel = "tinysystems.io/channel"
 )
 
 // Images the workload runs; resolved from tiny-settings overrides
