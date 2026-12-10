@@ -92,6 +92,7 @@ func newNewCmd() *cobra.Command {
 	var user int64
 	var unconfined bool
 	var runtimeClass string
+	var channel string
 	var noAttachHint bool
 	var idleSleep string
 	cmd := &cobra.Command{
@@ -149,7 +150,7 @@ func newNewCmd() *cobra.Command {
 				Name: name, Task: task, Repo: repo,
 				Image: image, Agent: agent, Model: model,
 				CPU: cpu, Memory: memory, User: user, Unconfined: unconfined, RuntimeClass: runtimeClass,
-				IdleSleep: sleepAfter, AllowHosts: allowHosts,
+				IdleSleep: sleepAfter, AllowHosts: allowHosts, Channel: channel,
 				// A shipped folder arrives after the pod starts, so the
 				// entrypoint must wait for it instead of starting the agent
 				// on an empty workspace.
@@ -193,6 +194,7 @@ func newNewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cpu, "cpu", "", "CPU request (e.g. 2, 500m)")
 	cmd.Flags().StringVar(&memory, "memory", "", "memory request and limit (e.g. 4Gi)")
 	cmd.Flags().Int64Var(&user, "user", 0, "uid to run as, for images wired to a specific user (buildah: 1000)")
+	cmd.Flags().StringVar(&channel, "channel", "", "start the helper in this channel: it is labeled with it and starts from the channel's topic (see tiny channel)")
 	cmd.Flags().StringVar(&runtimeClass, "runtime-class", "", "run the session under a sandboxed runtime the cluster provides, e.g. gvisor or kata (the RuntimeClass must exist); default: the namespace sandbox (tiny sandbox), none to opt out")
 	cmd.Flags().BoolVar(&unconfined, "unconfined", false, "lift the seccomp/capability hardening — for rootless buildah and podman, which need user namespaces")
 	cmd.Flags().BoolVar(&noAttachHint, "quiet", false, "skip the follow-up hint")

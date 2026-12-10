@@ -165,6 +165,13 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
   client from each seat's own vote. One approval per run; seats can't
   change anything outside their workspace and stop when the run ends. See
   [playbooks](https://tinysystems.dev/docs/playbooks/).
+- **Channels: helpers grouped by project.** `tiny channel new website
+  --topic "..."` and `tiny new --channel website "..."`: every helper
+  started in a channel reads its topic first; each helper has one home
+  channel, and moving one (`tiny channel move`) leaves its pod running.
+  A channel is a `Channel` object in the greenhouse, so every teammate
+  and client sees the same ones. See
+  [channels](https://tinysystems.dev/docs/channels/).
 - **Sessions share a namespace, on purpose.** A sandbox exists to keep
   agents away from each other; these can reach each other when you want
   them to. One session drops a file in the artifact store and another
