@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -14,12 +15,15 @@ import (
 	"github.com/tiny-systems/tiny/internal/kube"
 )
 
-const sessionsCRD = "sessions.agents.tinysystems.io"
+const (
+	sessionsCRD = "sessions.agents.tinysystems.io"
+	channelsCRD = "channels.agents.tinysystems.io"
+)
 
 var crdGVK = schema.GroupVersionKind{Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition"}
 
 // MissingFields lists Session spec fields this binary knows and the
-// cluster's CRD doesn't. The API server drops those fields without an
+// cluster's CRD doesn't, and "Channel" when the cluster has no Channel CRD. The API server drops those fields without an
 // error, so an outdated runtime makes newer flags silently do nothing.
 // Creates refuse that case on their own (see workload.RefuseIfPruned);
 // this is the early warning, shown before anything is attempted.
@@ -46,6 +50,14 @@ func MissingFields(ctx context.Context, k *kube.Client) []string {
 		if !slices.Contains(have, f) {
 			missing = append(missing, f)
 		}
+	}
+	// A runtime from before channels lacks the whole Channel CRD. Only a
+	// clear NotFound counts: the sessions CRD was just readable, so this
+	// one is too unless it doesn't exist.
+	ch := &unstructured.Unstructured{}
+	ch.SetGroupVersionKind(crdGVK)
+	if err := k.Client.Get(ctx, types.NamespacedName{Name: channelsCRD}, ch); apierrors.IsNotFound(err) {
+		missing = append(missing, "Channel")
 	}
 	return missing
 }

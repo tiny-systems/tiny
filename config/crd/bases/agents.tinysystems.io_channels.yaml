@@ -1,0 +1,77 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: channels.agents.tinysystems.io
+spec:
+  group: agents.tinysystems.io
+  names:
+    kind: Channel
+    listKind: ChannelList
+    plural: channels
+    singular: channel
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.title
+      name: Title
+      type: string
+    - jsonPath: .spec.archived
+      name: Archived
+      type: boolean
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Channel is a group of helpers around one project in a greenhouse, with
+          a topic they all start from.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ChannelSpec is what a channel is for. People write it, through their
+              own clients; helpers only read it. A helper's home channel is the
+              tinysystems.io/channel label on its Session, not a list here.
+            properties:
+              archived:
+                description: Archived hides the channel; nothing in it is deleted.
+                type: boolean
+              title:
+                description: Title is the channel's name for people.
+                maxLength: 80
+                type: string
+              topic:
+                description: |-
+                  Topic says what the channel is for: the project, the repo, the
+                  conventions. Every helper created in the channel starts with it.
+                maxLength: 4000
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: a channel name is at most 40 characters
+          rule: self.metadata.name.size() <= 40
+    served: true
+    storage: true
+    subresources: {}

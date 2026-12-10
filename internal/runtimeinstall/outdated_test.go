@@ -67,8 +67,15 @@ func TestMissingFieldsNamesWhatAnOldClusterLacks(t *testing.T) {
 	}
 }
 
+func channelCRDObj() *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(crdGVK)
+	u.SetName(channelsCRD)
+	return u
+}
+
 func TestUpToDateClusterReportsNothing(t *testing.T) {
-	if m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...))); len(m) != 0 {
+	if m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...), channelCRDObj())); len(m) != 0 {
 		t.Fatalf("current CRD reported missing %v", m)
 	}
 }
@@ -92,8 +99,17 @@ func TestEmbeddedCRDHasTheNewestFields(t *testing.T) {
 // outdated runtime too.
 func TestMissingFieldsNamesANewerAgent(t *testing.T) {
 	have := slices.DeleteFunc(embeddedSpecFields(), func(f string) bool { return f == "agent=gemini" })
-	missing := MissingFields(context.Background(), fakeKube(crdWith(have...)))
+	missing := MissingFields(context.Background(), fakeKube(crdWith(have...), channelCRDObj()))
 	if !slices.Equal(missing, []string{"agent=gemini"}) {
 		t.Fatalf("missing = %v, want [agent=gemini]", missing)
+	}
+}
+
+// A cluster from before channels has no Channel CRD at all; that is an
+// outdated runtime too, and the app says "update the runtime".
+func TestMissingFieldsReportsAbsentChannelCRD(t *testing.T) {
+	m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...)))
+	if !slices.Contains(m, "Channel") {
+		t.Fatalf("missing = %v, want Channel", m)
 	}
 }
