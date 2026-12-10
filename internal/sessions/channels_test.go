@@ -169,3 +169,16 @@ func TestSnapshotRowCarriesChannel(t *testing.T) {
 		t.Fatalf("rows = %+v", snap.Rows)
 	}
 }
+
+// A helper started with no task waits for a person; the channel must not
+// hand it an empty "Your task:" to start working on.
+func TestCreateInChannelWithoutTaskStaysIdle(t *testing.T) {
+	s, _ := channelStore(t, nil, channel("website", "Website", "topic", false))
+	se, err := s.Create(t.Context(), CreateOpts{Name: "idle", Channel: "website"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if se.Spec.Task != "" || se.Labels[workload.ChannelLabel] != "website" {
+		t.Fatalf("task = %q, labels = %v; want no task and the channel label", se.Spec.Task, se.Labels)
+	}
+}

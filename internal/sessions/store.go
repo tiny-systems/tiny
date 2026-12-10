@@ -531,7 +531,11 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		if err != nil {
 			return nil, err
 		}
-		o.Task = ChannelBrief(*ch) + o.Task
+		// No task means the helper waits for a person: an empty "Your
+		// task:" would start it working on nothing.
+		if strings.TrimSpace(o.Task) != "" {
+			o.Task = ChannelBrief(*ch) + o.Task
+		}
 		o.Labels = maps.Clone(o.Labels)
 		if o.Labels == nil {
 			o.Labels = map[string]string{}
