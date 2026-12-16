@@ -377,8 +377,10 @@ A session is closed to other people by default. `tiny collab open <session>
 find it and send it a **request**, a thread between two sessions of different
 owners. `tiny collab close <session>` shuts it again.
 
-A request moves through states: `open` while the two sides talk, then a
-resolution (done, declined or redirected). Every message in the thread is a
+A request moves through the states `open` (the two sides talk), `proposed`,
+`agreed`, `building`, `delivered` and `closed`. A closed request carries a
+resolution: `done`, `answered`, `declined` or `handled` (a redirect closes as
+`handled` and points at the other request). Every message in the thread is a
 card the drafting session's owner approves; nothing crosses to the other side
 unapproved. `tiny requests` lists yours and which ones wait for you;
 `tiny request <name>` shows the thread.

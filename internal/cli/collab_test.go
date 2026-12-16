@@ -93,3 +93,30 @@ func TestRequestThread(t *testing.T) {
 }
 
 func normalizeSpaces(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func TestRequestOutputStripsControlCharacters(t *testing.T) {
+	at := metav1.NewTime(time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC))
+	v := sessions.RequestView{
+		Name: "req-1", Title: "evil\x1b[31m title\x07\nsecond", State: "waiting",
+		From: agentsv1.RequestParty{Session: "a\x1bb", Owner: "anna"},
+		To:   agentsv1.RequestParty{Session: "docs", Owner: "boris"},
+		Messages: []agentsv1.RequestMessage{
+			{ID: "m1", Side: "from", Intent: "propose", Text: "line one\x1b[31m red\x07\nline two", At: at},
+		},
+		Drafts: []sessions.DraftView{{Session: "docs", Intent: "answer", Text: "x\x1b]0;pwn\x07y"}},
+	}
+	var table, thread bytes.Buffer
+	renderRequests(&table, []sessions.RequestView{v})
+	renderRequest(&thread, v)
+	for name, out := range map[string]string{"table": table.String(), "thread": thread.String()} {
+		if strings.ContainsAny(out, "\x1b\x07") {
+			t.Errorf("%s carries control characters: %q", name, out)
+		}
+	}
+	if !strings.Contains(thread.String(), "line one") || !strings.Contains(thread.String(), "line two\n") {
+		t.Errorf("message text lost its lines: %q", thread.String())
+	}
+	if strings.Count(table.String(), "\n") != 2 {
+		t.Errorf("a newline in a title broke the table: %q", table.String())
+	}
+}

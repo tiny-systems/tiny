@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -59,9 +61,30 @@ func newRequestCmd() *cobra.Command {
 
 func party(p agentsv1.RequestParty) string {
 	if p.Owner == "" {
-		return p.Session
+		return oneLine(p.Session)
 	}
-	return p.Owner + "/" + p.Session
+	return oneLine(p.Owner) + "/" + oneLine(p.Session)
+}
+
+// Agents write these texts, so they must not reach the terminal as escape
+// sequences. oneLine is for table cells and headings, multiLine keeps the
+// line breaks of a message body.
+func oneLine(s string) string { return scrub(s, false) }
+
+func multiLine(s string) string { return scrub(s, true) }
+
+func scrub(s string, keepNewlines bool) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' && keepNewlines:
+			return r
+		case r == '\n' || r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // out writes best-effort: a closed pipe has no better answer than stopping.
@@ -79,26 +102,26 @@ func renderRequests(w io.Writer, views []sessions.RequestView) {
 		if v.WaitsForMe {
 			waits = "you"
 		}
-		out(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", v.Name, v.Title, party(v.From), party(v.To), v.State, waits)
+		out(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", oneLine(v.Name), oneLine(v.Title), party(v.From), party(v.To), oneLine(v.State), waits)
 	}
 	_ = tw.Flush()
 }
 
 func renderRequest(w io.Writer, v sessions.RequestView) {
-	out(w, "  %s  %s\n", v.Name, v.Title)
-	out(w, "  %s -> %s · %s", party(v.From), party(v.To), v.State)
+	out(w, "  %s  %s\n", oneLine(v.Name), oneLine(v.Title))
+	out(w, "  %s -> %s · %s", party(v.From), party(v.To), oneLine(v.State))
 	if v.Resolution != "" {
-		out(w, " (%s)", v.Resolution)
+		out(w, " (%s)", oneLine(v.Resolution))
 	}
 	out(w, "\n")
 	for _, m := range v.Messages {
-		out(w, "\n  [%s] %s · %s\n", m.At.Format("2006-01-02 15:04"), m.Side, m.Intent)
-		out(w, "    %s\n", m.Text)
+		out(w, "\n  [%s] %s · %s\n", m.At.Format("2006-01-02 15:04"), oneLine(string(m.Side)), oneLine(string(m.Intent)))
+		out(w, "    %s\n", multiLine(m.Text))
 	}
 	if len(v.Drafts) > 0 {
 		out(w, "\n  waiting for you (answer with tiny answer):\n")
 		for _, d := range v.Drafts {
-			out(w, "    %s from %s: %s\n", d.Intent, d.Session, d.Text)
+			out(w, "    %s from %s: %s\n", oneLine(d.Intent), oneLine(d.Session), multiLine(d.Text))
 		}
 	}
 }
