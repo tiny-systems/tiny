@@ -38,6 +38,12 @@ func Discover(ctx context.Context, kubeContext string) ([]Found, error) {
 	return discover(ctx, k.Client)
 }
 
+// DiscoverWith is Discover over a client the caller built, for one routed
+// differently from the kubeconfig (the desktop app's built-in Tailscale).
+func DiscoverWith(ctx context.Context, c client.Client) ([]Found, error) {
+	return discover(ctx, c)
+}
+
 func discover(ctx context.Context, c client.Client) ([]Found, error) {
 	nss := &corev1.NamespaceList{}
 	if err := c.List(ctx, nss); err != nil {

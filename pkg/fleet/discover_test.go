@@ -32,7 +32,7 @@ func TestDiscoverFindsStampedAndOlderGreenhouses(t *testing.T) {
 		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "s-1"}},
 		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "s-2"}},
 	).Build()
-	got, err := discover(t.Context(), c)
+	got, err := DiscoverWith(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
