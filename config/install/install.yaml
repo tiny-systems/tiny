@@ -25,6 +25,11 @@ rules:
   - apiGroups: ["agents.tinysystems.io"]
     resources: ["questions"]
     verbs: ["get", "list", "create"]
+  # Requests between sessions: helpers read them through tools and never
+  # write them; the clients that carry a turn out do, with human credentials.
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["requests"]
+    verbs: ["get", "list"]
   # Sessions are readable (session_list) and their STATUS is writable — the
   # agent keeps title/activity/usage current. Status only: spec, pods and
   # everything that acts stays with humans.

@@ -74,8 +74,15 @@ func channelCRDObj() *unstructured.Unstructured {
 	return u
 }
 
+func requestCRDObj() *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(crdGVK)
+	u.SetName(requestsCRD)
+	return u
+}
+
 func TestUpToDateClusterReportsNothing(t *testing.T) {
-	if m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...), channelCRDObj())); len(m) != 0 {
+	if m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...), channelCRDObj(), requestCRDObj())); len(m) != 0 {
 		t.Fatalf("current CRD reported missing %v", m)
 	}
 }
@@ -99,7 +106,7 @@ func TestEmbeddedCRDHasTheNewestFields(t *testing.T) {
 // outdated runtime too.
 func TestMissingFieldsNamesANewerAgent(t *testing.T) {
 	have := slices.DeleteFunc(embeddedSpecFields(), func(f string) bool { return f == "agent=gemini" })
-	missing := MissingFields(context.Background(), fakeKube(crdWith(have...), channelCRDObj()))
+	missing := MissingFields(context.Background(), fakeKube(crdWith(have...), channelCRDObj(), requestCRDObj()))
 	if !slices.Equal(missing, []string{"agent=gemini"}) {
 		t.Fatalf("missing = %v, want [agent=gemini]", missing)
 	}
@@ -108,8 +115,25 @@ func TestMissingFieldsNamesANewerAgent(t *testing.T) {
 // A cluster from before channels has no Channel CRD at all; that is an
 // outdated runtime too, and the app says "update the runtime".
 func TestMissingFieldsReportsAbsentChannelCRD(t *testing.T) {
-	m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...)))
+	m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...), requestCRDObj()))
 	if !slices.Contains(m, "Channel") {
 		t.Fatalf("missing = %v, want Channel", m)
+	}
+}
+
+// A cluster from before requests has sessions and channels CRDs but no
+// Request CRD, and its sessions CRD lacks owner and collaboration.
+func TestOutdatedReportsMissingRequestCRD(t *testing.T) {
+	have := slices.DeleteFunc(embeddedSpecFields(), func(f string) bool {
+		return f == "owner" || f == "collaboration"
+	})
+	m := MissingFields(context.Background(), fakeKube(crdWith(have...), channelCRDObj()))
+	for _, want := range []string{"Request", "owner", "collaboration"} {
+		if !slices.Contains(m, want) {
+			t.Errorf("missing = %v, want %q among them", m, want)
+		}
+	}
+	if m := MissingFields(context.Background(), fakeKube(crdWith(embeddedSpecFields()...), channelCRDObj(), requestCRDObj())); len(m) != 0 {
+		t.Errorf("current cluster reported missing %v", m)
 	}
 }

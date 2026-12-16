@@ -80,6 +80,7 @@ const (
 	ActionRunPlaybook   = "runPlaybook"
 	ActionAddSeats      = "addSeats"
 	ActionPostComment   = "postComment"
+	ActionSendRequest   = "sendRequest"
 )
 
 // Answer vocabulary for gated actions.
@@ -95,7 +96,7 @@ func AllowsAction(answer string) bool { return answer == AnswerAllow || answer =
 // QuestionAction is a requested act, parked until a human allows it.
 type QuestionAction struct {
 	// Type of act: exposePort, createSession or enableFeature.
-	// +kubebuilder:validation:Enum=exposePort;createSession;enableFeature;runPlaybook;addSeats;postComment
+	// +kubebuilder:validation:Enum=exposePort;createSession;enableFeature;runPlaybook;addSeats;postComment;sendRequest
 	Type string `json:"type"`
 	// Params of the act, by type. exposePort: port, pod, name, session.
 	// createSession: task, repo, image, cpu, memory, user.

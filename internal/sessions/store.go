@@ -92,6 +92,11 @@ type Row struct {
 	// InboxWait is why a message in its inbox hasn't gone in yet, nil when
 	// nothing is held up (status.inboxWait).
 	InboxWait *agentsv1.InboxWait
+	// Owner is the person the session works for; CollabOpen and About are
+	// its standing offer to take requests.
+	Owner      string
+	CollabOpen bool
+	About      string
 }
 
 // NeedsHuman reports whether the row should wear the amber mark.
@@ -313,16 +318,24 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 				}
 				return ""
 			}(),
-			Pod:       podName,
-			Age:       now.Sub(se.CreationTimestamp.Time),
-			Question:  open[se.Name],
-			Shown:     se.Status.Shown,
-			InboxWait: se.Status.InboxWait,
-			Paused:    se.Annotations[PausedAnnotation] == trueWord,
-			Asleep:    asleep && !waking,
-			Waking:    waking,
-			Command:   se.Spec.Agent == commandAgent,
-			Agent:     se.Spec.Agent,
+			Pod:        podName,
+			Age:        now.Sub(se.CreationTimestamp.Time),
+			Question:   open[se.Name],
+			Shown:      se.Status.Shown,
+			InboxWait:  se.Status.InboxWait,
+			Paused:     se.Annotations[PausedAnnotation] == trueWord,
+			Asleep:     asleep && !waking,
+			Waking:     waking,
+			Command:    se.Spec.Agent == commandAgent,
+			Agent:      se.Spec.Agent,
+			Owner:      se.Spec.Owner,
+			CollabOpen: se.Spec.Collaboration != nil && se.Spec.Collaboration.Open,
+			About: func() string {
+				if se.Spec.Collaboration != nil {
+					return se.Spec.Collaboration.About
+				}
+				return ""
+			}(),
 		})
 	}
 	// Creation order, oldest first: rows never jump when a question arrives
@@ -407,9 +420,21 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	// few seconds, a run's PR fetch): an action half done and never
 	// recorded would leave the agent waiting forever.
 	bg := context.WithoutCancel(ctx)
+	sendRequest := q.Spec.Action != nil && q.Spec.Action.Type == agentsv1.ActionSendRequest
 	if q.Spec.Action != nil && !q.Status.ActionDone {
 		result := "denied"
-		if agentsv1.AllowsAction(answer) {
+		switch {
+		case sendRequest:
+			// A request draft's every answer means something: a label,
+			// the person's own words, or "don't send".
+			actx, cancel := context.WithTimeout(bg, 5*time.Minute)
+			var err error
+			result, err = s.sendRequestMessage(actx, q, answer)
+			cancel()
+			if err != nil {
+				result = "action failed: " + err.Error()
+			}
+		case agentsv1.AllowsAction(answer):
 			actx, cancel := context.WithTimeout(bg, 30*time.Minute)
 			var handled bool
 			var err error
@@ -434,7 +459,8 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	// reads it in its prompt even when nothing was left listening.
 	// A permission card's answer is typed into the agent's own prompt by
 	// its watcher; a copy in the inbox would arrive later as a message.
-	if session := q.Spec.Session.Name; session != "" && q.Spec.Reason != reasonPermission {
+	// A request draft tells its session itself, in one line.
+	if session := q.Spec.Session.Name; session != "" && q.Spec.Reason != reasonPermission && !sendRequest {
 		msg := fmt.Sprintf("Answer to your question %q (%s): %s",
 			q.Name, firstLine(q.Spec.Text), answer)
 		if q.Status.Result != "" && q.Status.Result != answer {
@@ -523,7 +549,13 @@ type CreateOpts struct {
 	// allow-list when it lacks them; otherwise Create refuses with a
 	// *MissingHostsError naming them.
 	AllowHosts bool
+	// Owner is the person the session works for; empty is whoever this
+	// client is (Me).
+	Owner string
 }
+
+// serviceAccountPrefix starts every service account's username.
+const serviceAccountPrefix = "system:serviceaccount:"
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
 	if o.Channel != "" {
@@ -571,6 +603,16 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	se.Spec.RuntimeClassName = o.RuntimeClass
 	se.Spec.IdleSleepMinutes = o.IdleSleep
 	se.Spec.MCPServers = o.MCPServers
+	se.Spec.Owner = o.Owner
+	if se.Spec.Owner == "" {
+		// Best effort: a client that can't tell who it is still creates
+		// the session; an unowned session is claimed by the first person
+		// to switch its collaboration on. A service account is no person:
+		// a session it owned would hold cards nobody can answer.
+		if id, err := s.Me(ctx); err == nil && !strings.HasPrefix(id.Username, serviceAccountPrefix) {
+			se.Spec.Owner = id.Username
+		}
+	}
 	if o.Name != "" {
 		se.Name = o.Name
 	} else {
@@ -596,6 +638,10 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		return nil, err
 	}
 	want := *se.Spec.DeepCopy()
+	// The owner is advisory: a greenhouse whose CRD predates it (no tiny
+	// init since) drops it, and the session starts unowned, as sessions
+	// did before requests. Never a reason to refuse.
+	want.Owner = ""
 	if err := s.Kube.Client.Create(ctx, se); err != nil {
 		return nil, err
 	}

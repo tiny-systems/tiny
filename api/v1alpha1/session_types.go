@@ -135,6 +135,26 @@ type SessionSpec struct {
 	// roster, the clock and the deciding rule from here.
 	// +optional
 	Playbook *PlaybookRun `json:"playbook,omitempty"`
+
+	// Owner is the person the session works for. Requests name it so the
+	// other side knows whose agent is asking.
+	// +optional
+	Owner string `json:"owner,omitempty"`
+	// Collaboration says whether other sessions may send this one
+	// requests, and what it is for.
+	// +optional
+	Collaboration *Collaboration `json:"collaboration,omitempty"`
+}
+
+// Collaboration is a session's standing offer to take requests.
+type Collaboration struct {
+	// Open lets other sessions send this one requests.
+	// +optional
+	Open bool `json:"open,omitempty"`
+	// About says what the session can be asked for.
+	// +optional
+	// +kubebuilder:validation:MaxLength=1000
+	About string `json:"about,omitempty"`
 }
 
 // MCPServer is an extra MCP server the agent registers next to tiny's own.

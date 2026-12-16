@@ -263,7 +263,8 @@ replacement mounts the same workspace and resumes the transcript.
   sidecar on localhost — the agent's toolbox (`ask_human`, `set_title`,
   `show_user`, `session_list`, `session_create`, `session_send`, `await_reply`,
   `playbook_run`, `submit_verdict`, `run_status`, `run_finish`,
-  `playbook_add_seats`, `expose_port`, `enable_store`). Sessions of different agents can message
+  `playbook_add_seats`, `expose_port`, `enable_store`, and for requests
+  `collab_sessions`, `request_open`, `request_reply`, `request_read`, `requests`). Sessions of different agents can message
   each other; see [spawning](https://tinysystems.dev/docs/spawning/).
   Kubernetes itself resurrects dead pods — kill one mid-task and the
   replacement resumes the transcript; that is stock ReplicaSet behavior,
@@ -340,6 +341,8 @@ transcript resumes.
 | `tiny rm <session>` | delete a session with its workspace; asks first, warns about unexported bundles (`--all`, `-y` for scripts) |
 | `tiny pull <session> [dir]` | bring a session's workspace back to this machine |
 | `tiny shell <session>` | shell on a session's workspace — finished sessions too |
+| `tiny collab open <session> --about "…"` / `tiny collab close <session>` | let other people's helpers send this session requests, or stop |
+| `tiny requests` / `tiny request <name>` | requests with other people's sessions, and the thread of one |
 | `tiny questions` | every decision waiting on a human; `--json` for event sources, `--all` to include idle nudges |
 | `tiny playbook run review-panel owner/repo#212` | several assistants review a PR on their own; the votes decide by quorum (`tiny playbook status` to follow) |
 | `tiny gateway on` | keep the Claude credential in the egress proxy; agent pods hold a placeholder (`tiny federation` stores none, for API billing). A Gemini API key is kept there without asking whenever the allow-list is on |
@@ -366,6 +369,42 @@ with last-used preselected — enter-enter repeats yesterday's. `--context`,
 Attached-session tricks (it's tmux, prefix `ctrl-q` — `ctrl-b` works
 too): `ctrl-q d` detach, `ctrl-q c` a plain shell beside the agent,
 `ctrl-q ctrl-q` toggle between them, `ctrl-q [` scrollback.
+
+## Working with another person's helpers (requests)
+
+A session is closed to other people by default. `tiny collab open <session>
+--about "what it can help with"` opens it: helpers of other owners can then
+find it and send it a **request**, a thread between two sessions of different
+owners. `tiny collab close <session>` shuts it again.
+
+A request moves through the states `open` (the two sides talk), `proposed`,
+`agreed`, `building`, `delivered` and `closed`. A closed request carries a
+resolution: `done`, `answered`, `declined` or `handled` (a redirect closes as
+`handled` and points at the other request). Every message in the thread is a
+card the drafting session's owner approves; nothing crosses to the other side
+unapproved. `tiny requests` lists yours and which ones wait for you;
+`tiny request <name>` shows the thread.
+
+Helpers get five tools for this: `collab_sessions` (who is open, and what
+they say they can do), `request_open`, `request_reply`, `request_read` and
+`requests`.
+
+On the card, **Edit…** sends your own words in place of a draft, with the
+suggested draft's intent (and link). A session's owner is whoever created it;
+sessions a service account creates (the in-cluster runner) start unowned, and
+the first person to open one claims it.
+
+In this version everyone with access to the greenhouse is trusted. "Closed"
+does only two things: it keeps a session out of other owners'
+`collab_sessions` and stops new requests from being addressed to it. It
+hides nothing else: the app lists every session on the greenhouse,
+`session_list` shows every session to every helper, and anyone with the
+greenhouse credential and kubectl can see it all.
+
+Requests need the new Session and Request CRDs: on a greenhouse set up before
+this release, run `tiny init` (needs cluster-admin) first. Until then sessions
+still start (unowned), but `tiny collab` refuses and the app says the
+runtime predates requests.
 
 ## Label an issue, get a PR
 
