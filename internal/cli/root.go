@@ -120,6 +120,7 @@ Your cluster, your keys, your repos.`,
 		newUpgradeCmd(),
 		newPlaybookCmd(),
 		newChannelCmd(),
+		newCollabCmd(), newRequestsCmd(), newRequestCmd(),
 	)
 	err := root.Execute()
 	var exit ExitError

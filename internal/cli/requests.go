@@ -1,0 +1,104 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/sessions"
+)
+
+func newRequestsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "requests",
+		Short: "Requests between your sessions and other people's, and which wait for you",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			k, err := sessionKube()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			defer cancel()
+			views, err := newStore(k).Requests(ctx)
+			if err != nil {
+				return err
+			}
+			renderRequests(cmd.OutOrStdout(), views)
+			return nil
+		},
+	}
+}
+
+func newRequestCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "request <name>",
+		Short: "Show one request: its thread and the drafts waiting for you",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			k, err := sessionKube()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			defer cancel()
+			v, err := newStore(k).Request(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			renderRequest(cmd.OutOrStdout(), v)
+			return nil
+		},
+	}
+}
+
+func party(p agentsv1.RequestParty) string {
+	if p.Owner == "" {
+		return p.Session
+	}
+	return p.Owner + "/" + p.Session
+}
+
+// out writes best-effort: a closed pipe has no better answer than stopping.
+func out(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
+
+func renderRequests(w io.Writer, views []sessions.RequestView) {
+	if len(views) == 0 {
+		out(w, "  no requests\n")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	out(tw, "  NAME\tTITLE\tFROM\tTO\tSTATE\tWAITS\n")
+	for _, v := range views {
+		waits := "-"
+		if v.WaitsForMe {
+			waits = "you"
+		}
+		out(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", v.Name, v.Title, party(v.From), party(v.To), v.State, waits)
+	}
+	_ = tw.Flush()
+}
+
+func renderRequest(w io.Writer, v sessions.RequestView) {
+	out(w, "  %s  %s\n", v.Name, v.Title)
+	out(w, "  %s -> %s · %s", party(v.From), party(v.To), v.State)
+	if v.Resolution != "" {
+		out(w, " (%s)", v.Resolution)
+	}
+	out(w, "\n")
+	for _, m := range v.Messages {
+		out(w, "\n  [%s] %s · %s\n", m.At.Format("2006-01-02 15:04"), m.Side, m.Intent)
+		out(w, "    %s\n", m.Text)
+	}
+	if len(v.Drafts) > 0 {
+		out(w, "\n  waiting for you (answer with tiny answer):\n")
+		for _, d := range v.Drafts {
+			out(w, "    %s from %s: %s\n", d.Intent, d.Session, d.Text)
+		}
+	}
+}

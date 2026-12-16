@@ -55,6 +55,10 @@ type (
 	// FileEntry is one item of a folder in a session's workspace
 	// (Client.ListFiles).
 	FileEntry = sessions.FileEntry
+	// RequestView is one request as its person sees it.
+	RequestView = sessions.RequestView
+	// DraftView is a card waiting for the viewer on a request.
+	DraftView = sessions.DraftView
 	// FolderSize is how much a workspace folder holds (Client.FolderSizes).
 	FolderSize = sessions.FolderSize
 	// Account is one of the model gateway's Claude accounts (no value).
