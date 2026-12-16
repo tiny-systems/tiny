@@ -461,6 +461,23 @@ func TestRequestsOnlyMine(t *testing.T) {
 	}
 }
 
+// One person running both sessions: a card from either side waits for them.
+func TestRequestsSameOwnerBothSidesWait(t *testing.T) {
+	own := openRequest("r-own")
+	own.Spec.From = agentsv1.RequestParty{Session: "web", Owner: maksym}
+	mk, _, c := requestFixture(t, nil, own)
+	p := reply(devName, "comment", "from the to side")
+	p.Request, p.Session = "r-own", devName
+	draftCard(t, c, "q-to", maksym, p)
+	v, err := mk.Request(t.Context(), "r-own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.WaitsForMe || len(v.Drafts) != 1 || v.Drafts[0].Session != devName {
+		t.Fatalf("same-owner view = %+v", v)
+	}
+}
+
 func TestSendWakesAsleepRecipient(t *testing.T) {
 	zero := int32(0)
 	dep := &appsv1.Deployment{

@@ -169,12 +169,17 @@ func requestView(r *agentsv1.Request, me string, drafts []pendingDraft) RequestV
 		Messages: r.Status.Messages,
 		Updated:  r.CreationTimestamp.Time,
 	}
-	mine := ""
 	switch me {
 	case r.Spec.From.Owner:
-		v.MySide, mine = string(agentsv1.SideFrom), r.Spec.From.Session
+		v.MySide = string(agentsv1.SideFrom)
 	case r.Spec.To.Owner:
-		v.MySide, mine = string(agentsv1.SideTo), r.Spec.To.Session
+		v.MySide = string(agentsv1.SideTo)
+	}
+	// One person may run both sessions; a draft by either of theirs is
+	// theirs to answer.
+	mine := func(session string) bool {
+		return (me == r.Spec.From.Owner && session == r.Spec.From.Session) ||
+			(me == r.Spec.To.Owner && session == r.Spec.To.Session)
 	}
 	if n := len(r.Status.Messages); n > 0 && r.Status.Messages[n-1].At.After(v.Updated) {
 		v.Updated = r.Status.Messages[n-1].At.Time
@@ -183,7 +188,7 @@ func requestView(r *agentsv1.Request, me string, drafts []pendingDraft) RequestV
 		return v
 	}
 	for _, d := range drafts {
-		if d.params.Request != r.Name || d.params.Session != mine {
+		if d.params.Request != r.Name || !mine(d.params.Session) {
 			continue
 		}
 		dv := DraftView{Question: d.question, Session: d.params.Session, Options: d.options, Suggested: d.params.Suggested}
