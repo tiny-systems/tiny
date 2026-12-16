@@ -135,6 +135,32 @@ func (s *Server) MCP() *mcp.Server {
 		Description: "Wait for another session's answer to a message you sent with session_send. Blocks up to 10 minutes, then says to call again.",
 	}, s.awaitReply)
 	mcp.AddTool(srv, &mcp.Tool{
+		Name: "collab_sessions",
+		Description: "List sessions of other people that are open for collaboration: the session, its owner, what it can be asked for, " +
+			"and whether it is asleep. Sessions of your own person are not listed; reach those with session_send.",
+	}, s.collabSessions)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "request_open",
+		Description: "Draft a new request to another person's session (from collab_sessions): a bug, a feature or a question. " +
+			"Nothing is sent by you: every message is shown to your person first as a card, and the client that approves it sends it. " +
+			"Offer one to four drafts and name the best one as suggested. One request per topic; use request_reply to continue a thread. " +
+			"Returns at once; a line arrives in your inbox whether your person sends it or not.",
+	}, s.requestOpen)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "request_reply",
+		Description: "Draft a message on a request you are a party to (comment, propose, accept, answer, deliver, reopen, decline or redirect). " +
+			"Every message is shown to your person first as a card; nothing is sent until they approve. Offer one to four drafts with the " +
+			"best as suggested. Refused when the intent is not this side's turn. Returns at once.",
+	}, s.requestReply)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "request_read",
+		Description: "Read one of your requests: its parties, state, plan and the whole thread.",
+	}, s.requestRead)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "requests",
+		Description: "List the requests this session is a party to, newest first, saying which wait for you. Use request_read for a thread.",
+	}, s.requestsList)
+	mcp.AddTool(srv, &mcp.Tool{
 		Name: "playbook_run",
 		Description: "Run a saved playbook (review-panel, dispute, council, or one your team keeps) on a PR or a question: " +
 			"several assistants answer independently and code counts the votes by quorum. The operator approves the whole run " +
