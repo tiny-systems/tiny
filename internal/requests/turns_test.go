@@ -138,11 +138,13 @@ func TestApplyTable(t *testing.T) {
 }
 
 func TestReopenClearsResolution(t *testing.T) {
-	r := &agentsv1.Request{Status: agentsv1.RequestStatus{State: agentsv1.StateClosed, Resolution: "done"}}
+	r := &agentsv1.Request{Status: agentsv1.RequestStatus{State: agentsv1.StateClosed, Resolution: "done",
+		Plan: "the plan", Delivered: "https://example.com/pr/1"}}
 	if err := Apply(r, msg("m1", agentsv1.SideFrom, agentsv1.IntentReopen, "again")); err != nil {
 		t.Fatal(err)
 	}
-	if r.Status.Resolution != "" || r.Status.State != agentsv1.StateOpen {
+	// A reopened request has nothing delivered yet; the agreed plan stays.
+	if r.Status.Resolution != "" || r.Status.State != agentsv1.StateOpen || r.Status.Delivered != "" || r.Status.Plan != "the plan" {
 		t.Fatalf("got %+v", r.Status)
 	}
 }

@@ -407,9 +407,21 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	// few seconds, a run's PR fetch): an action half done and never
 	// recorded would leave the agent waiting forever.
 	bg := context.WithoutCancel(ctx)
+	sendRequest := q.Spec.Action != nil && q.Spec.Action.Type == agentsv1.ActionSendRequest
 	if q.Spec.Action != nil && !q.Status.ActionDone {
 		result := "denied"
-		if agentsv1.AllowsAction(answer) {
+		switch {
+		case sendRequest:
+			// A request draft's every answer means something: a label,
+			// the person's own words, or "don't send".
+			actx, cancel := context.WithTimeout(bg, 5*time.Minute)
+			var err error
+			result, err = s.sendRequestMessage(actx, q, answer)
+			cancel()
+			if err != nil {
+				result = "action failed: " + err.Error()
+			}
+		case agentsv1.AllowsAction(answer):
 			actx, cancel := context.WithTimeout(bg, 30*time.Minute)
 			var handled bool
 			var err error
@@ -434,7 +446,8 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	// reads it in its prompt even when nothing was left listening.
 	// A permission card's answer is typed into the agent's own prompt by
 	// its watcher; a copy in the inbox would arrive later as a message.
-	if session := q.Spec.Session.Name; session != "" && q.Spec.Reason != reasonPermission {
+	// A request draft tells its session itself, in one line.
+	if session := q.Spec.Session.Name; session != "" && q.Spec.Reason != reasonPermission && !sendRequest {
 		msg := fmt.Sprintf("Answer to your question %q (%s): %s",
 			q.Name, firstLine(q.Spec.Text), answer)
 		if q.Status.Result != "" && q.Status.Result != answer {
@@ -523,6 +536,9 @@ type CreateOpts struct {
 	// allow-list when it lacks them; otherwise Create refuses with a
 	// *MissingHostsError naming them.
 	AllowHosts bool
+	// Owner is the person the session works for; empty is whoever this
+	// client is (Me).
+	Owner string
 }
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
@@ -571,6 +587,15 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	se.Spec.RuntimeClassName = o.RuntimeClass
 	se.Spec.IdleSleepMinutes = o.IdleSleep
 	se.Spec.MCPServers = o.MCPServers
+	se.Spec.Owner = o.Owner
+	if se.Spec.Owner == "" {
+		// Best effort: a client that can't tell who it is still creates
+		// the session; an unowned session is claimed by the first person
+		// to switch its collaboration on.
+		if id, err := s.Me(ctx); err == nil {
+			se.Spec.Owner = id.Username
+		}
+	}
 	if o.Name != "" {
 		se.Name = o.Name
 	} else {

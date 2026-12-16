@@ -191,6 +191,9 @@ func reopen(s *agentsv1.RequestStatus, m agentsv1.RequestMessage) error {
 	}
 	s.State = agentsv1.StateOpen
 	s.Resolution = ""
+	// Nothing is delivered on a reopened request; the plan stays as the
+	// last thing agreed.
+	s.Delivered = ""
 	return nil
 }
 
