@@ -71,6 +71,19 @@ spec:
                 - gemini
                 - command
                 type: string
+              collaboration:
+                description: |-
+                  Collaboration says whether other sessions may send this one
+                  requests, and what it is for.
+                properties:
+                  about:
+                    description: About says what the session can be asked for.
+                    maxLength: 1000
+                    type: string
+                  open:
+                    description: Open lets other sessions send this one requests.
+                    type: boolean
+                type: object
               command:
                 description: |-
                   Command is what a "command" session runs, as argv. Required for
@@ -172,6 +185,11 @@ spec:
                   node pool for browser or build sessions, say. Copied to the pod as is.
                 maxProperties: 8
                 type: object
+              owner:
+                description: |-
+                  Owner is the person the session works for. Requests name it so the
+                  other side knows whose agent is asking.
+                type: string
               playbook:
                 description: |-
                   Playbook is set on the lead session of a playbook run, by the client

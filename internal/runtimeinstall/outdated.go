@@ -18,12 +18,13 @@ import (
 const (
 	sessionsCRD = "sessions.agents.tinysystems.io"
 	channelsCRD = "channels.agents.tinysystems.io"
+	requestsCRD = "requests.agents.tinysystems.io"
 )
 
 var crdGVK = schema.GroupVersionKind{Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition"}
 
 // MissingFields lists Session spec fields this binary knows and the
-// cluster's CRD doesn't, and "Channel" when the cluster has no Channel CRD. The API server drops those fields without an
+// cluster's CRD doesn't, and "Channel" or "Request" when the cluster has no such CRD. The API server drops those fields without an
 // error, so an outdated runtime makes newer flags silently do nothing.
 // Creates refuse that case on their own (see workload.RefuseIfPruned);
 // this is the early warning, shown before anything is attempted.
@@ -58,6 +59,12 @@ func MissingFields(ctx context.Context, k *kube.Client) []string {
 	ch.SetGroupVersionKind(crdGVK)
 	if err := k.Client.Get(ctx, types.NamespacedName{Name: channelsCRD}, ch); apierrors.IsNotFound(err) {
 		missing = append(missing, "Channel")
+	}
+	// Likewise a runtime from before requests.
+	rq := &unstructured.Unstructured{}
+	rq.SetGroupVersionKind(crdGVK)
+	if err := k.Client.Get(ctx, types.NamespacedName{Name: requestsCRD}, rq); apierrors.IsNotFound(err) {
+		missing = append(missing, "Request")
 	}
 	return missing
 }

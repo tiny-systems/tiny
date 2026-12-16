@@ -1,0 +1,199 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: requests.agents.tinysystems.io
+spec:
+  group: agents.tinysystems.io
+  names:
+    kind: Request
+    listKind: RequestList
+    plural: requests
+    singular: request
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.from.session
+      name: From
+      type: string
+    - jsonPath: .spec.to.session
+      name: To
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .spec.title
+      name: Title
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Request is a turn-taking thread between two sessions: one asks, the
+          other answers, proposes, delivers.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              RequestSpec is what was asked, and of whom. Immutable in spirit: the
+              thread lives in status.
+            properties:
+              from:
+                description: From is the asking session.
+                properties:
+                  about:
+                    description: About is what the session's collaboration says it
+                      is for.
+                    type: string
+                  owner:
+                    description: Owner is the person the session works for.
+                    type: string
+                  session:
+                    description: Session is the session's name.
+                    type: string
+                type: object
+              kind:
+                description: Kind of request.
+                enum:
+                - bug
+                - feature
+                - question
+                type: string
+              title:
+                description: Title is the request in one line.
+                maxLength: 200
+                minLength: 1
+                type: string
+              to:
+                description: To is the session asked.
+                properties:
+                  about:
+                    description: About is what the session's collaboration says it
+                      is for.
+                    type: string
+                  owner:
+                    description: Owner is the person the session works for.
+                    type: string
+                  session:
+                    description: Session is the session's name.
+                    type: string
+                type: object
+            required:
+            - from
+            - kind
+            - title
+            - to
+            type: object
+          status:
+            description: RequestStatus is the thread and where it stands.
+            properties:
+              delivered:
+                description: Delivered is what was delivered.
+                type: string
+              handledIn:
+                description: HandledIn names the request that took over, on a redirect.
+                type: string
+              messages:
+                description: Messages is the thread, oldest first.
+                items:
+                  description: RequestMessage is one turn in the thread.
+                  properties:
+                    accepts:
+                      description: Accepts is the ID of the proposal message an accept
+                        accepts.
+                      type: string
+                    approvedBy:
+                      description: ApprovedBy is the person who approved the message,
+                        when one did.
+                      type: string
+                    at:
+                      description: At is when it was written.
+                      format: date-time
+                      type: string
+                    chosen:
+                      description: Chosen is the option picked, on an answer.
+                      type: string
+                    id:
+                      description: ID of the message, unique in the thread.
+                      type: string
+                    intent:
+                      description: Intent is what it does to the thread.
+                      enum:
+                      - comment
+                      - propose
+                      - accept
+                      - answer
+                      - deliver
+                      - reopen
+                      - decline
+                      - redirect
+                      type: string
+                    link:
+                      description: Link points at the work a delivery refers to.
+                      type: string
+                    options:
+                      description: Options offered, when the message asks for a choice.
+                      items:
+                        type: string
+                      maxItems: 10
+                      type: array
+                    side:
+                      description: Side wrote it.
+                      enum:
+                      - from
+                      - to
+                      type: string
+                    text:
+                      description: Text of the message.
+                      maxLength: 4000
+                      type: string
+                  required:
+                  - id
+                  - intent
+                  - side
+                  - text
+                  type: object
+                maxItems: 200
+                type: array
+              pendingProposal:
+                description: PendingProposal is the ID of the proposal awaiting an
+                  answer.
+                type: string
+              plan:
+                description: Plan is the agreed plan, once a proposal is accepted.
+                type: string
+              resolution:
+                description: Resolution says how a closed request ended.
+                enum:
+                - done
+                - answered
+                - declined
+                - handled
+                type: string
+              state:
+                description: State of the request.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

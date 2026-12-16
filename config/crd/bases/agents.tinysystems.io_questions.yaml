@@ -79,6 +79,7 @@ spec:
                     - runPlaybook
                     - addSeats
                     - postComment
+                    - sendRequest
                     type: string
                 required:
                 - type
