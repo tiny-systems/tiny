@@ -126,3 +126,19 @@ func TestCheckRejectsUnsafeLabelsAndLinks(t *testing.T) {
 		}
 	}
 }
+
+// A link opens on the other person's machine: only web addresses pass.
+func TestCheckRejectsNonWebLinks(t *testing.T) {
+	for _, link := range []string{"file:///etc/passwd", "javascript:alert(1)", "x-apple.systempreferences:", "example.com"} {
+		p := opener()
+		p.Drafts[0].Link = link
+		if err := p.check(); err == nil {
+			t.Errorf("link %q was accepted", link)
+		}
+	}
+	p := opener()
+	p.Drafts[0].Link = "https://example.com/pr/1"
+	if err := p.check(); err != nil {
+		t.Errorf("a web link was refused: %v", err)
+	}
+}

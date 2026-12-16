@@ -3,6 +3,7 @@ package requests
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode"
@@ -126,6 +127,13 @@ func reservedAnswer(label string) bool {
 	return false
 }
 
+// webLink reports whether link is an absolute http(s) URL with a host. A
+// link opens on the other person's machine, so no other scheme passes.
+func webLink(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
 func (p DraftParams) check() error {
 	if p.Session == "" {
 		return fmt.Errorf("a draft names the session that drafted it")
@@ -147,6 +155,8 @@ func (p DraftParams) check() error {
 			return fmt.Errorf("the label %q has a control character, '[' or ']'", d.Label)
 		case strings.ContainsFunc(d.Link, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }):
 			return fmt.Errorf("draft %q has a link with whitespace or a control character", d.Label)
+		case d.Link != "" && !webLink(d.Link):
+			return fmt.Errorf("draft %q has link %q: a link must be a full http:// or https:// address", d.Label, d.Link)
 		case seen[d.Label]:
 			return fmt.Errorf("the label %q is used twice", d.Label)
 		case !slices.Contains(intents, d.Intent):
