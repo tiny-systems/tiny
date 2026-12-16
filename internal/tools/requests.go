@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -124,7 +125,7 @@ func (s *Server) requestOpen(ctx context.Context, _ *mcp.CallToolRequest, in Ope
 	if err := dryRun(&agentsv1.Request{}, agentsv1.SideFrom, p); err != nil {
 		return nil, DraftOutput{}, err
 	}
-	text := cardText(fmt.Sprintf("New %s request to %s: %s", p.Kind, to, p.Title), p)
+	text := cardText(fmt.Sprintf("New %s request to %s: %s", p.Kind, to, oneLine(p.Title)), p)
 	return s.draftCard(ctx, me, text, p)
 }
 
@@ -144,9 +145,9 @@ func (s *Server) requestReply(ctx context.Context, _ *mcp.CallToolRequest, in Re
 	if err := dryRun(r, side, p); err != nil {
 		return nil, DraftOutput{}, err
 	}
-	header := fmt.Sprintf("%s · %s", r.Spec.Title, r.Status.State)
+	header := fmt.Sprintf("%s · %s", oneLine(r.Spec.Title), r.Status.State)
 	if last := lastFromOther(r, side); last != "" {
-		header += "\n" + last
+		header += "\n" + quoteLines(last)
 	}
 	text := cardText(header, p)
 	return s.draftCard(ctx, me, text, p)
@@ -238,13 +239,38 @@ func cardText(header string, p requests.DraftParams) string {
 		if d.Label == p.Suggested {
 			b += " \u2014 suggested"
 		}
-		b += "\n" + d.Text
+		b += "\n" + indentLines(d.Text)
 		if d.Link != "" {
 			b += "\nLink: " + d.Link
 		}
 		blocks = append(blocks, b)
 	}
 	return strings.Join(blocks, "\n\n")
+}
+
+// oneLine collapses line breaks, tabs and other control characters to
+// spaces, so a title cannot start a line of its own on the card.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// quoteLines prefixes every line with "> ": the other party's words are
+// shown as a quote, never as a line that could pass for an option.
+func quoteLines(s string) string {
+	return "> " + strings.ReplaceAll(lineBreaks.Replace(s), "\n", "\n> ")
+}
+
+// indentLines indents every line by two spaces, so no line of a draft's
+// text begins at column 0, where block headers and Link lines live.
+func indentLines(s string) string {
+	return "  " + strings.ReplaceAll(lineBreaks.Replace(s), "\n", "\n  ")
 }
 
 // clipRunes cuts s to n runes, marking the cut with an ellipsis.

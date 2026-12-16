@@ -108,3 +108,21 @@ func TestPickPrefersExactLabel(t *testing.T) {
 		t.Fatalf("allow should still pick the suggested draft, got %+v", d)
 	}
 }
+
+func TestCheckRejectsUnsafeLabelsAndLinks(t *testing.T) {
+	for _, label := range []string{"a\nb", "[x]", "x]", "tab\there"} {
+		p := opener()
+		p.Drafts[0].Label = label
+		p.Suggested = label
+		if err := p.check(); err == nil {
+			t.Errorf("label %q was accepted", label)
+		}
+	}
+	for _, link := range []string{"http://x y", "http://x\n"} {
+		p := opener()
+		p.Drafts[0].Link = link
+		if err := p.check(); err == nil {
+			t.Errorf("link %q was accepted", link)
+		}
+	}
+}

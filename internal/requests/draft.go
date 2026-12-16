@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
@@ -142,6 +143,10 @@ func (p DraftParams) check() error {
 			return fmt.Errorf("a draft's label is empty")
 		case d.Label == DontSend || d.Label == Edited || reservedAnswer(d.Label):
 			return fmt.Errorf("the label %q is reserved", d.Label)
+		case strings.ContainsFunc(d.Label, unicode.IsControl) || strings.ContainsAny(d.Label, "[]"):
+			return fmt.Errorf("the label %q has a control character, '[' or ']'", d.Label)
+		case strings.ContainsFunc(d.Link, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }):
+			return fmt.Errorf("draft %q has a link with whitespace or a control character", d.Label)
 		case seen[d.Label]:
 			return fmt.Errorf("the label %q is used twice", d.Label)
 		case !slices.Contains(intents, d.Intent):

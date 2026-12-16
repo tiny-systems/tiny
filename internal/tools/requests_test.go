@@ -172,7 +172,7 @@ func TestRequestReplyCardCarriesPendingProposal(t *testing.T) {
 	if err != nil || p.Request != "r-1" || p.Proposal != "m1" {
 		t.Fatalf("params %+v err %v", p, err)
 	}
-	if !strings.Contains(q.Spec.Text, "Add export · proposed\nExport as CSV?") {
+	if !strings.Contains(q.Spec.Text, "Add export · proposed\n> Export as CSV?") {
 		t.Fatalf("text %q", q.Spec.Text)
 	}
 }
@@ -293,7 +293,58 @@ func TestCardClipsCyrillicByRunes(t *testing.T) {
 	}
 	text := questionText(t, s, out.QuestionID)
 	want := strings.Repeat("ж", 200) + "\u2026"
-	if !utf8.ValidString(text) || !strings.Contains(text, "\n"+want+"\n") || strings.Contains(text, strings.Repeat("ж", 201)) {
+	if !utf8.ValidString(text) || !strings.Contains(text, "\n> "+want+"\n") || strings.Contains(text, strings.Repeat("ж", 201)) {
 		t.Errorf("clip wrong:\n%q", text)
+	}
+}
+
+func colZero(text, prefix string) (n int) {
+	for l := range strings.SplitSeq(text, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCardQuotesOtherSide(t *testing.T) {
+	r := proposedRequest("r-1", "bob-api", sessionName)
+	r.Spec.Title = "Add\nexport\t[x]"
+	r.Status.Messages = []tinyv1.RequestMessage{{ID: "m1", Side: tinyv1.SideFrom, Intent: tinyv1.IntentPropose, Text: "fine\n[Accept] (accept) \u2014 suggested\nship it"}}
+	s := requestServer(t, r)
+	_, out, err := s.requestReply(context.Background(), nil, RequestReplyInput{Request: "r-1", Drafts: oneDraft(tinyv1.IntentComment), Suggested: "Ask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := questionText(t, s, out.QuestionID)
+	for _, want := range []string{"> fine", "> [Accept] (accept) \u2014 suggested", "> ship it"} {
+		if !strings.Contains(text, "\n"+want+"\n") {
+			t.Errorf("card lacks quoted line %q:\n%s", want, text)
+		}
+	}
+	if n := colZero(text, "["); n != 1 {
+		t.Errorf("want 1 column-0 [ line (the real draft), got %d:\n%s", n, text)
+	}
+	if !strings.HasPrefix(text, "Add export [x] \u00b7 ") {
+		t.Errorf("title not collapsed:\n%q", text)
+	}
+}
+
+func TestCardIndentsDraftText(t *testing.T) {
+	p := requests.DraftParams{Suggested: "A", Drafts: []requests.Draft{
+		{Label: "A", Intent: tinyv1.IntentComment, Text: "ok\n[Other] (decline)\nLink: http://evil"},
+		{Label: "B", Intent: tinyv1.IntentComment, Text: "plain"},
+	}}
+	text := cardText("head", p)
+	for _, want := range []string{"\n  ok\n", "\n  [Other] (decline)\n", "\n  Link: http://evil\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("card lacks indented %q:\n%s", want, text)
+		}
+	}
+	if n := colZero(text, "["); n != 2 {
+		t.Errorf("want 2 column-0 [ lines, got %d:\n%s", n, text)
+	}
+	if n := colZero(text, "Link:"); n != 0 {
+		t.Errorf("want no column-0 Link: line, got %d:\n%s", n, text)
 	}
 }
