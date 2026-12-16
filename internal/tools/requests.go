@@ -124,7 +124,7 @@ func (s *Server) requestOpen(ctx context.Context, _ *mcp.CallToolRequest, in Ope
 	if err := dryRun(&agentsv1.Request{}, agentsv1.SideFrom, p); err != nil {
 		return nil, DraftOutput{}, err
 	}
-	text := fmt.Sprintf("New %s request to %s: %s\n\n%s", p.Kind, to, p.Title, suggestedText(p))
+	text := cardText(fmt.Sprintf("New %s request to %s: %s", p.Kind, to, p.Title), p)
 	return s.draftCard(ctx, me, text, p)
 }
 
@@ -144,7 +144,11 @@ func (s *Server) requestReply(ctx context.Context, _ *mcp.CallToolRequest, in Re
 	if err := dryRun(r, side, p); err != nil {
 		return nil, DraftOutput{}, err
 	}
-	text := fmt.Sprintf("%s · %s\n%s\n\n%s", r.Spec.Title, r.Status.State, lastFromOther(r, side), suggestedText(p))
+	header := fmt.Sprintf("%s · %s", r.Spec.Title, r.Status.State)
+	if last := lastFromOther(r, side); last != "" {
+		header += "\n" + last
+	}
+	text := cardText(header, p)
 	return s.draftCard(ctx, me, text, p)
 }
 
@@ -178,13 +182,26 @@ func (s *Server) myRequest(ctx context.Context, me *agentsv1.Session, name strin
 	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: strings.TrimSpace(name)}, r); err != nil {
 		return nil, "", fmt.Errorf("no request named %q; requests lists yours", name)
 	}
-	switch me.Name {
-	case r.Spec.From.Session:
-		return r, agentsv1.SideFrom, nil
-	case r.Spec.To.Session:
-		return r, agentsv1.SideTo, nil
+	if side, ok := partyOf(me, r); ok {
+		return r, side, nil
 	}
 	return nil, "", fmt.Errorf("request %s is not yours: it is between %s and %s", r.Name, r.Spec.From.Session, r.Spec.To.Session)
+}
+
+// partyOf says which side of r the session is. A party matches by name and
+// owner, so a session recreated under the same name for someone else does
+// not inherit the thread; a party with no recorded owner matches by name.
+func partyOf(me *agentsv1.Session, r *agentsv1.Request) (agentsv1.Side, bool) {
+	is := func(p agentsv1.RequestParty) bool {
+		return p.Session == me.Name && (p.Owner == "" || p.Owner == me.Spec.Owner)
+	}
+	switch {
+	case is(r.Spec.From):
+		return agentsv1.SideFrom, true
+	case is(r.Spec.To):
+		return agentsv1.SideTo, true
+	}
+	return "", false
 }
 
 // dryRun checks every draft against the turn table on a copy of the
@@ -210,20 +227,39 @@ func toDrafts(in []DraftInput) []requests.Draft {
 	return out
 }
 
-func suggestedText(p requests.DraftParams) string {
+// cardText is the header, then every draft in full: the phone page shows
+// only this text and the option labels, and tapping any option sends that
+// draft, so a person must be able to read each one here.
+func cardText(header string, p requests.DraftParams) string {
+	blocks := make([]string, 1, 1+len(p.Drafts))
+	blocks[0] = header
 	for _, d := range p.Drafts {
+		b := fmt.Sprintf("[%s] (%s)", d.Label, d.Intent)
 		if d.Label == p.Suggested {
-			return d.Text
+			b += " \u2014 suggested"
 		}
+		b += "\n" + d.Text
+		if d.Link != "" {
+			b += "\nLink: " + d.Link
+		}
+		blocks = append(blocks, b)
 	}
-	return ""
+	return strings.Join(blocks, "\n\n")
+}
+
+// clipRunes cuts s to n runes, marking the cut with an ellipsis.
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n]) + "\u2026"
 }
 
 // lastFromOther is the newest message the other side wrote, shortened.
 func lastFromOther(r *agentsv1.Request, mine agentsv1.Side) string {
 	for _, m := range slices.Backward(r.Status.Messages) {
 		if m.Side != mine {
-			return clip(m.Text, lastTextMax)
+			return clipRunes(m.Text, lastTextMax)
 		}
 	}
 	return ""
@@ -281,11 +317,8 @@ func (s *Server) requestsList(ctx context.Context, _ *mcp.CallToolRequest, _ Col
 	var sides []agentsv1.Side
 	for i := range list.Items {
 		r := &list.Items[i]
-		switch me.Name {
-		case r.Spec.From.Session:
-			mine, sides = append(mine, r), append(sides, agentsv1.SideFrom)
-		case r.Spec.To.Session:
-			mine, sides = append(mine, r), append(sides, agentsv1.SideTo)
+		if side, ok := partyOf(me, r); ok {
+			mine, sides = append(mine, r), append(sides, side)
 		}
 	}
 	idx := make([]int, len(mine))

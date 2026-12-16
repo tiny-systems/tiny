@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -88,7 +89,7 @@ func TestRequestOpenCreatesCardForOwner(t *testing.T) {
 	if err != nil || !p.Opener() || p.To != "bob-api" || p.Session != sessionName || p.Suggested != "Report" || len(p.Drafts) != 2 || p.Title != "Login 500" {
 		t.Fatalf("params %+v err %v", p, err)
 	}
-	if !strings.Contains(q.Spec.Text, "Login 500") || !strings.HasSuffix(q.Spec.Text, "It 500s.") {
+	if !strings.Contains(q.Spec.Text, "Login 500") || !strings.Contains(q.Spec.Text, "It 500s.") || !strings.Contains(q.Spec.Text, "Validate first.") {
 		t.Fatalf("text %q", q.Spec.Text)
 	}
 }
@@ -124,11 +125,19 @@ func TestRequestOpenRefusals(t *testing.T) {
 	}
 }
 
+// ownerOf is who owns a session in these tests: alice owns me, bob the rest.
+func ownerOf(session string) string {
+	if session == sessionName {
+		return "alice"
+	}
+	return "bob"
+}
+
 func proposedRequest(name, from, to string) *tinyv1.Request {
 	return &tinyv1.Request{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "agents"},
 		Spec: tinyv1.RequestSpec{
-			From: tinyv1.RequestParty{Session: from, Owner: "bob"}, To: tinyv1.RequestParty{Session: to, Owner: "alice"},
+			From: tinyv1.RequestParty{Session: from, Owner: ownerOf(from)}, To: tinyv1.RequestParty{Session: to, Owner: ownerOf(to)},
 			Kind: tinyv1.RequestFeature, Title: "Add export",
 		},
 		Status: tinyv1.RequestStatus{
@@ -194,5 +203,97 @@ func TestRequestsListsMineNewestFirst(t *testing.T) {
 	_, rd, err := s.requestRead(context.Background(), nil, RequestReadInput{Request: "r-new"})
 	if err != nil || len(rd.Messages) != 1 {
 		t.Fatalf("read %+v err %v", rd, err)
+	}
+}
+
+func TestRequestReadRefusesSameNameOtherOwner(t *testing.T) {
+	// A request whose recorded "to" is a session named like mine, but owned by carol.
+	r := proposedRequest("r-1", "bob-api", sessionName)
+	r.Spec.To.Owner = "carol"
+	s := requestServer(t, r)
+	ctx := context.Background()
+	if _, _, err := s.requestRead(ctx, nil, RequestReadInput{Request: "r-1"}); err == nil || !strings.Contains(err.Error(), "not yours") {
+		t.Fatalf("want a not-yours refusal, got %v", err)
+	}
+	if _, _, err := s.requestReply(ctx, nil, RequestReplyInput{Request: "r-1", Drafts: oneDraft(tinyv1.IntentAccept), Suggested: "Ask"}); err == nil {
+		t.Fatal("reply by the same-name session of another owner must be refused")
+	}
+	_, out, err := s.requestsList(ctx, nil, CollabInput{})
+	if err != nil || len(out.Requests) != 0 {
+		t.Fatalf("list %+v err %v", out, err)
+	}
+	// An unrecorded owner still matches.
+	r2 := proposedRequest("r-2", "bob-api", sessionName)
+	r2.Spec.To.Owner = ""
+	s = requestServer(t, r2)
+	if _, _, err := s.requestRead(ctx, nil, RequestReadInput{Request: "r-2"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func questionText(t *testing.T, s *Server, id string) string {
+	t.Helper()
+	q := &tinyv1.Question{}
+	if err := s.Client.Get(context.Background(), client.ObjectKey{Namespace: "agents", Name: id}, q); err != nil {
+		t.Fatal(err)
+	}
+	return q.Spec.Text
+}
+
+func TestCardTextShowsEveryDraft(t *testing.T) {
+	s := requestServer(t, collabSession("bob-api", "bob", true))
+	drafts := []DraftInput{
+		{Label: "Report", Intent: tinyv1.IntentComment, Text: "It 500s on empty password."},
+		{Label: "Propose fix", Intent: tinyv1.IntentPropose, Text: "Validate first, then hash."},
+		{Label: "Hand over", Intent: tinyv1.IntentPropose, Text: "Patched already.", Link: "https://example.com/pr/9"},
+	}
+	_, out, err := s.requestOpen(context.Background(), nil, OpenInput{To: "bob-api", Kind: tinyv1.RequestBug, Title: "Login 500", Drafts: drafts, Suggested: "Propose fix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := questionText(t, s, out.QuestionID)
+	for _, d := range drafts {
+		for _, want := range []string{"[" + d.Label + "] (" + string(d.Intent) + ")", d.Text} {
+			if !strings.Contains(text, want) {
+				t.Errorf("card lacks %q:\n%s", want, text)
+			}
+		}
+	}
+	if strings.Count(text, "suggested") != 1 || !strings.Contains(text, "[Propose fix] (propose) \u2014 suggested\n") {
+		t.Errorf("suggested marker wrong:\n%s", text)
+	}
+	if !strings.Contains(text, "Link: https://example.com/pr/9") || strings.Count(text, "Link:") != 1 {
+		t.Errorf("link line wrong:\n%s", text)
+	}
+	if !strings.HasPrefix(text, "New bug request to bob-api: Login 500\n\n[Report]") {
+		t.Errorf("header/order wrong:\n%s", text)
+	}
+
+	// A reply with no message from the other side has no empty line.
+	r := proposedRequest("r-1", "bob-api", sessionName)
+	r.Status.Messages = nil
+	s = requestServer(t, r)
+	_, out, err = s.requestReply(context.Background(), nil, RequestReplyInput{Request: "r-1", Drafts: oneDraft(tinyv1.IntentComment), Suggested: "Ask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = questionText(t, s, out.QuestionID)
+	if strings.Contains(text, "\n\n\n") || !strings.HasPrefix(text, "Add export \u00b7 proposed\n\n[Ask] (comment)") {
+		t.Errorf("empty-line bug:\n%q", text)
+	}
+}
+
+func TestCardClipsCyrillicByRunes(t *testing.T) {
+	r := proposedRequest("r-1", "bob-api", sessionName)
+	r.Status.Messages[0].Text = strings.Repeat("ж", 300)
+	s := requestServer(t, r)
+	_, out, err := s.requestReply(context.Background(), nil, RequestReplyInput{Request: "r-1", Drafts: oneDraft(tinyv1.IntentComment), Suggested: "Ask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := questionText(t, s, out.QuestionID)
+	want := strings.Repeat("ж", 200) + "\u2026"
+	if !utf8.ValidString(text) || !strings.Contains(text, "\n"+want+"\n") || strings.Contains(text, strings.Repeat("ж", 201)) {
+		t.Errorf("clip wrong:\n%q", text)
 	}
 }

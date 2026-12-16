@@ -114,6 +114,17 @@ func DraftParamsFrom(m map[string]string) (DraftParams, error) {
 	return p, p.check()
 }
 
+// reservedAnswer reports whether a label would be read as a card answer
+// word (allow, yes, deny) rather than as a draft.
+func reservedAnswer(label string) bool {
+	for _, w := range []string{agentsv1.AnswerAllow, agentsv1.AnswerYes, agentsv1.AnswerDeny} {
+		if strings.EqualFold(label, w) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p DraftParams) check() error {
 	if p.Session == "" {
 		return fmt.Errorf("a draft names the session that drafted it")
@@ -129,7 +140,7 @@ func (p DraftParams) check() error {
 		switch {
 		case strings.TrimSpace(d.Label) == "":
 			return fmt.Errorf("a draft's label is empty")
-		case d.Label == DontSend || d.Label == Edited:
+		case d.Label == DontSend || d.Label == Edited || reservedAnswer(d.Label):
 			return fmt.Errorf("the label %q is reserved", d.Label)
 		case seen[d.Label]:
 			return fmt.Errorf("the label %q is used twice", d.Label)
@@ -169,7 +180,16 @@ func (p DraftParams) check() error {
 // plain allow picks the suggested one; any other text is the person's own
 // words, sent with the suggested draft's intent and link.
 func (p DraftParams) Pick(answer string) (d Draft, chosen string, send bool) {
-	if answer == DontSend || answer == agentsv1.AnswerDeny {
+	if answer == DontSend {
+		return Draft{}, "", false
+	}
+	// An exact label wins over the answer words.
+	for _, d := range p.Drafts {
+		if d.Label == answer {
+			return d, d.Label, true
+		}
+	}
+	if answer == agentsv1.AnswerDeny {
 		return Draft{}, "", false
 	}
 	suggested := p.Suggested

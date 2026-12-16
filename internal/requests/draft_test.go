@@ -86,3 +86,25 @@ func TestPick(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRejectsReservedLabels(t *testing.T) {
+	for _, l := range []string{"Yes", "ALLOW", "deny"} {
+		p := opener()
+		p.Drafts[1].Label = l
+		if _, err := DraftParamsFrom(p.Map()); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("%s: err = %v", l, err)
+		}
+	}
+}
+
+func TestPickPrefersExactLabel(t *testing.T) {
+	p := opener()
+	p.Drafts[1].Label = "yes" // bypasses check on purpose
+	d, chosen, send := p.Pick("yes")
+	if !send || chosen != "yes" || d.Text != "clear the cookie" {
+		t.Fatalf("got %+v %q %v", d, chosen, send)
+	}
+	if d, _, _ := p.Pick("allow"); d.Text != "login loops on Safari" {
+		t.Fatalf("allow should still pick the suggested draft, got %+v", d)
+	}
+}
