@@ -554,6 +554,9 @@ type CreateOpts struct {
 	Owner string
 }
 
+// serviceAccountPrefix starts every service account's username.
+const serviceAccountPrefix = "system:serviceaccount:"
+
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
 	if o.Channel != "" {
 		ch, err := s.channel(ctx, o.Channel)
@@ -604,8 +607,9 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	if se.Spec.Owner == "" {
 		// Best effort: a client that can't tell who it is still creates
 		// the session; an unowned session is claimed by the first person
-		// to switch its collaboration on.
-		if id, err := s.Me(ctx); err == nil {
+		// to switch its collaboration on. A service account is no person:
+		// a session it owned would hold cards nobody can answer.
+		if id, err := s.Me(ctx); err == nil && !strings.HasPrefix(id.Username, serviceAccountPrefix) {
 			se.Spec.Owner = id.Username
 		}
 	}
@@ -634,6 +638,10 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		return nil, err
 	}
 	want := *se.Spec.DeepCopy()
+	// The owner is advisory: a greenhouse whose CRD predates it (no tiny
+	// init since) drops it, and the session starts unowned, as sessions
+	// did before requests. Never a reason to refuse.
+	want.Owner = ""
 	if err := s.Kube.Client.Create(ctx, se); err != nil {
 		return nil, err
 	}

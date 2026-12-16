@@ -120,3 +120,30 @@ func TestRequestOutputStripsControlCharacters(t *testing.T) {
 		t.Errorf("a newline in a title broke the table: %q", table.String())
 	}
 }
+
+// The thread shows what the request agreed and where it went: the plan,
+// the delivered link, the request that took over, and each message's link,
+// all scrubbed like the rest.
+func TestRequestThreadShowsPlanDeliveryRedirectAndLinks(t *testing.T) {
+	at := metav1.NewTime(time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC))
+	v := sessions.RequestView{
+		Name: "req-1", Title: "Export", State: "closed", Resolution: "handled",
+		From: agentsv1.RequestParty{Session: "api", Owner: "anna"},
+		To:   agentsv1.RequestParty{Session: "docs", Owner: "boris"},
+		Plan: "m2", Delivered: "https://example.com/pr/\x1b[31m7", HandledIn: "req-9",
+		Messages: []agentsv1.RequestMessage{
+			{ID: "m1", Side: "to", Intent: "deliver", Text: "Shipped.", Link: "https://example.com/pr/7\x07", At: at},
+		},
+	}
+	var buf bytes.Buffer
+	renderRequest(&buf, v)
+	out := buf.String()
+	for _, s := range []string{"plan: m2", "delivered: https://example.com/pr/[31m7", "handled in: req-9", "link: https://example.com/pr/7\n"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("thread lacks %q:\n%s", s, out)
+		}
+	}
+	if strings.ContainsAny(out, "\x1b\x07") {
+		t.Errorf("thread carries control characters: %q", out)
+	}
+}

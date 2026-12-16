@@ -142,3 +142,43 @@ func TestCheckRejectsNonWebLinks(t *testing.T) {
 		t.Errorf("a web link was refused: %v", err)
 	}
 }
+
+// A redirect's link names the request that took over: a Kubernetes object
+// name, not a web address.
+func TestCheckRedirectLinkIsARequestName(t *testing.T) {
+	reply := func(link string) DraftParams {
+		return DraftParams{Request: "r-1", Session: "dev", Suggested: "Moved",
+			Drafts: []Draft{{Label: "Moved", Intent: agentsv1.IntentRedirect, Text: "handled in r-2", Link: link}}}
+	}
+	if err := reply("r-abc12").check(); err != nil {
+		t.Fatalf("a request name was refused: %v", err)
+	}
+	for _, link := range []string{"https://example.com/r-2", "R_2", "r-2/x", "-r2", strings.Repeat("r", 254)} {
+		if err := reply(link).check(); err == nil {
+			t.Errorf("redirect link %q was accepted", link)
+		}
+	}
+	// Anything else still needs a web address.
+	p := reply("r-abc12")
+	p.Drafts[0].Intent = agentsv1.IntentDeliver
+	if err := p.check(); err == nil {
+		t.Error("a deliver linking a request name was accepted")
+	}
+}
+
+// The answer words deny, allow and yes match whatever their case, once no
+// label matched exactly; an edit that is only whitespace sends nothing.
+func TestPickAnswerWordsAnyCaseAndBlankEdit(t *testing.T) {
+	p := opener()
+	for _, a := range []string{"Deny", "DENY", "  ", "\n\t"} {
+		if d, chosen, send := p.Pick(a); send {
+			t.Errorf("%q sent %+v (%q)", a, d, chosen)
+		}
+	}
+	for _, a := range []string{"Allow", "YES", "Yes"} {
+		d, chosen, send := p.Pick(a)
+		if !send || chosen != "Report it" || d.Text != "login loops on Safari" {
+			t.Errorf("%q: got %+v %q %v", a, d, chosen, send)
+		}
+	}
+}

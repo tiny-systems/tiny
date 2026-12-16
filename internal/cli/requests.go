@@ -114,9 +114,21 @@ func renderRequest(w io.Writer, v sessions.RequestView) {
 		out(w, " (%s)", oneLine(v.Resolution))
 	}
 	out(w, "\n")
+	if v.Plan != "" {
+		out(w, "  plan: %s\n", multiLine(v.Plan))
+	}
+	if v.Delivered != "" {
+		out(w, "  delivered: %s\n", oneLine(v.Delivered))
+	}
+	if v.HandledIn != "" {
+		out(w, "  handled in: %s\n", oneLine(v.HandledIn))
+	}
 	for _, m := range v.Messages {
 		out(w, "\n  [%s] %s · %s\n", m.At.Format("2006-01-02 15:04"), oneLine(string(m.Side)), oneLine(string(m.Intent)))
 		out(w, "    %s\n", multiLine(m.Text))
+		if m.Link != "" {
+			out(w, "    link: %s\n", oneLine(m.Link))
+		}
 	}
 	if len(v.Drafts) > 0 {
 		out(w, "\n  waiting for you (answer with tiny answer):\n")

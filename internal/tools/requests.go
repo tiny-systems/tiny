@@ -74,7 +74,7 @@ type DraftInput struct {
 	Label  string          `json:"label" jsonschema:"The button's text, at most 60 characters. Unique among the drafts."`
 	Intent agentsv1.Intent `json:"intent" jsonschema:"comment, propose, accept, answer, deliver, reopen, decline or redirect."`
 	Text   string          `json:"text" jsonschema:"The message, at most 4000 characters. Put long material behind a link."`
-	Link   string          `json:"link,omitempty" jsonschema:"For deliver: what was delivered. For redirect: the request that took over."`
+	Link   string          `json:"link,omitempty" jsonschema:"For deliver: the http(s) address of what was delivered. For redirect: the name of the request that took over (from requests), not a URL."`
 }
 
 // OpenInput starts a request.
@@ -142,6 +142,9 @@ func (s *Server) requestReply(ctx context.Context, _ *mcp.CallToolRequest, in Re
 	if err := checkDrafts(p); err != nil {
 		return nil, DraftOutput{}, err
 	}
+	if err := s.checkRedirects(ctx, r, p); err != nil {
+		return nil, DraftOutput{}, err
+	}
 	if err := dryRun(r, side, p); err != nil {
 		return nil, DraftOutput{}, err
 	}
@@ -151,6 +154,23 @@ func (s *Server) requestReply(ctx context.Context, _ *mcp.CallToolRequest, in Re
 	}
 	text := cardText(header, p)
 	return s.draftCard(ctx, me, text, p)
+}
+
+// checkRedirects refuses a redirect that names no other request: the
+// thread would close pointing nowhere.
+func (s *Server) checkRedirects(ctx context.Context, r *agentsv1.Request, p requests.DraftParams) error {
+	for _, d := range p.Drafts {
+		if d.Intent != agentsv1.IntentRedirect || d.Link == "" {
+			continue
+		}
+		if d.Link == r.Name {
+			return fmt.Errorf("draft %q redirects request %s to itself; name the request that took over", d.Label, r.Name)
+		}
+		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: d.Link}, &agentsv1.Request{}); err != nil {
+			return fmt.Errorf("draft %q redirects to %s, but there is no request %s; requests lists yours", d.Label, d.Link, d.Link)
+		}
+	}
+	return nil
 }
 
 // draftCard parks the card for the helper's own owner. It does not block.

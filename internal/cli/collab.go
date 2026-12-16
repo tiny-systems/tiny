@@ -16,9 +16,11 @@ func newCollabCmd() *cobra.Command {
 		Long: "A session is closed to other people by default. Opening it lets the helpers of\n" +
 			"other owners see it (with the --about line) and send it requests; every message\n" +
 			"they send, and every reply the session drafts, still waits for its owner's approval.\n\n" +
-			"In this version everyone with access to the greenhouse is trusted: closed hides a\n" +
-			"session from other people's apps and helpers' tools, but anyone with the greenhouse\n" +
-			"credential and kubectl can still see it.",
+			"In this version everyone with access to the greenhouse is trusted. Closed only keeps\n" +
+			"a session out of other owners' collab_sessions and stops new requests to it; the app\n" +
+			"still lists every session, session_list shows every session, and anyone with the\n" +
+			"greenhouse credential and kubectl can see it.\n\n" +
+			"Requests need this release's CRDs: on an existing greenhouse run tiny init first.",
 	}
 	var about string
 	open := &cobra.Command{

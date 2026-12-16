@@ -9,6 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 )
 
@@ -134,6 +136,24 @@ func webLink(link string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
+// checkLink: a redirect names the request that took over (an object
+// name); any other link is a web address.
+func (d Draft) checkLink() error {
+	switch {
+	case d.Link == "":
+		return nil
+	case strings.ContainsFunc(d.Link, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }):
+		return fmt.Errorf("draft %q has a link with whitespace or a control character", d.Label)
+	case d.Intent == agentsv1.IntentRedirect:
+		if len(validation.IsDNS1123Subdomain(d.Link)) > 0 {
+			return fmt.Errorf("draft %q has link %q: a redirect's link is the name of the request that took over", d.Label, d.Link)
+		}
+	case !webLink(d.Link):
+		return fmt.Errorf("draft %q has link %q: a link must be a full http:// or https:// address", d.Label, d.Link)
+	}
+	return nil
+}
+
 func (p DraftParams) check() error {
 	if p.Session == "" {
 		return fmt.Errorf("a draft names the session that drafted it")
@@ -153,10 +173,6 @@ func (p DraftParams) check() error {
 			return fmt.Errorf("the label %q is reserved", d.Label)
 		case strings.ContainsFunc(d.Label, unicode.IsControl) || strings.ContainsAny(d.Label, "[]"):
 			return fmt.Errorf("the label %q has a control character, '[' or ']'", d.Label)
-		case strings.ContainsFunc(d.Link, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }):
-			return fmt.Errorf("draft %q has a link with whitespace or a control character", d.Label)
-		case d.Link != "" && !webLink(d.Link):
-			return fmt.Errorf("draft %q has link %q: a link must be a full http:// or https:// address", d.Label, d.Link)
 		case seen[d.Label]:
 			return fmt.Errorf("the label %q is used twice", d.Label)
 		case !slices.Contains(intents, d.Intent):
@@ -165,6 +181,9 @@ func (p DraftParams) check() error {
 			return fmt.Errorf("draft %q has no text", d.Label)
 		case utf8.RuneCountInString(d.Text) > maxText:
 			return fmt.Errorf("draft %q is longer than %d characters; put long material behind a link", d.Label, maxText)
+		}
+		if err := d.checkLink(); err != nil {
+			return err
 		}
 		seen[d.Label] = true
 	}
@@ -191,7 +210,7 @@ func (p DraftParams) check() error {
 }
 
 // Pick turns a card's answer into the message to send. send is false for
-// "Don't send" (and a plain deny). A draft's label picks that draft; a
+// "Don't send", a plain deny (any case) and blank text. A draft's label picks that draft; a
 // plain allow picks the suggested one; any other text is the person's own
 // words, sent with the suggested draft's intent and link.
 func (p DraftParams) Pick(answer string) (d Draft, chosen string, send bool) {
@@ -204,11 +223,14 @@ func (p DraftParams) Pick(answer string) (d Draft, chosen string, send bool) {
 			return d, d.Label, true
 		}
 	}
-	if answer == agentsv1.AnswerDeny {
+	// Then the answer words, whatever their case; an edit with no words
+	// is no message.
+	switch {
+	case strings.TrimSpace(answer) == "", strings.EqualFold(answer, agentsv1.AnswerDeny):
 		return Draft{}, "", false
 	}
 	suggested := p.Suggested
-	if agentsv1.AllowsAction(answer) {
+	if strings.EqualFold(answer, agentsv1.AnswerAllow) || strings.EqualFold(answer, agentsv1.AnswerYes) {
 		answer = suggested
 	}
 	for _, d := range p.Drafts {

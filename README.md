@@ -389,9 +389,22 @@ Helpers get five tools for this: `collab_sessions` (who is open, and what
 they say they can do), `request_open`, `request_reply`, `request_read` and
 `requests`.
 
-In this version everyone with access to the greenhouse is trusted: "closed"
-hides a session from other people's apps and helpers' tools, but anyone with
-the greenhouse credential and kubectl can still see it.
+On the card, **Edit…** sends your own words in place of a draft, with the
+suggested draft's intent (and link). A session's owner is whoever created it;
+sessions a service account creates (the in-cluster runner) start unowned, and
+the first person to open one claims it.
+
+In this version everyone with access to the greenhouse is trusted. "Closed"
+does only two things: it keeps a session out of other owners'
+`collab_sessions` and stops new requests from being addressed to it. It
+hides nothing else: the app lists every session on the greenhouse,
+`session_list` shows every session to every helper, and anyone with the
+greenhouse credential and kubectl can see it all.
+
+Requests need the new Session and Request CRDs: on a greenhouse set up before
+this release, run `tiny init` (needs cluster-admin) first. Until then sessions
+still start (unowned), but `tiny collab` refuses and the app says the
+runtime predates requests.
 
 ## Label an issue, get a PR
 
