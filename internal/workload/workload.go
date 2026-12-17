@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -443,6 +444,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 					{Name: "TINY_AGENT", Value: s.Spec.Agent},
 					{Name: "TINY_HANDOFF", Value: s.Annotations[HandoffAnnotation]},
 					{Name: "TINY_MODEL", Value: s.Spec.Model},
+					{Name: "TINY_HEADLESS", Value: strconv.FormatBool(s.Spec.Headless)},
 					{Name: "TINY_SESSION_NAME", Value: s.Name},
 					{Name: "TINY_REGISTRY", Value: registryEnv},
 				}, append(append(proxyVars(proxyEnv, proxyIP), mcpEnv(s.Spec.MCPServers)...), otherAgentsBlanked(s, command)...)...),

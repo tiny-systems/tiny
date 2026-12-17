@@ -92,6 +92,15 @@ spec:
                   type: string
                 maxItems: 32
                 type: array
+              headless:
+                description: |-
+                  Headless runs the task as one turn of `claude -p` and ends the
+                  session when the turn does, instead of keeping an interactive agent
+                  open. Nobody can attach to it or send it messages, and the session
+                  goes Done (or Failed) on its own. Anthropic bills this as Agent SDK
+                  use, which the monthly API credit of a Claude plan covers where an
+                  interactive session is refused. Claude only.
+                type: boolean
               idleSleepMinutes:
                 description: |-
                   IdleSleepMinutes puts the session to sleep after this many minutes of
@@ -489,6 +498,9 @@ spec:
             - message: command requires agent command
               rule: '!has(self.command) || size(self.command) == 0 || (has(self.agent)
                 && self.agent == ''command'')'
+            - message: headless requires agent claude
+              rule: '!has(self.headless) || !self.headless || !has(self.agent) ||
+                self.agent == ''claude'''
           status:
             description: SessionStatus is what the controller observed.
             properties:

@@ -10,6 +10,7 @@
 # Contract with the Session controller:
 #   TINY_TASK          the task (first prompt)
 #   TINY_REPO          optional git URL cloned into the workspace on first run
+#   TINY_HEADLESS      "true" runs the task as one turn of claude -p (see below)
 #   TINY_SESSION_NAME  identity, for logs only (the sidecar carries the real one)
 #   /workspace         the persistent volume; everything that matters lives here
 #
@@ -455,6 +456,53 @@ if [ ! -f "$MARKER" ] && [ -n "${TINY_REPO:-}" ]; then
 fi
 cd "$WORKSPACE/repo" 2>/dev/null || cd "$WORKSPACE"
 
+# --- headless run ---
+# A headless session (spec.headless, claude only) runs the task as ONE turn
+# of `claude -p` and ends when the turn does: nothing to attach to, nothing
+# to type into. Anthropic bills -p as Agent SDK use, which a Claude plan's
+# monthly API credit covers where an interactive session is refused.
+# The exit code is kept in the workspace, so a pod replaced after the turn
+# ended reports it again instead of running (and billing) the turn twice. A
+# pod replaced mid-turn continues the conversation.
+# $1 is the script to write, $2 "fresh" or "resume".
+write_headless_run() {
+  if [ "$2" = "resume" ]; then
+    cat > "$1" <<'RUNEOF'
+#!/bin/sh
+STATE="${TINY_STATE:-/workspace/.tiny}"
+if [ -f "$STATE/headless-done" ]; then
+  code=$(cat "$STATE/headless-done")
+else
+  # --mcp-config is variadic: keep a flag after it so the prompt is not eaten.
+  claude -p ${TINY_MODEL:+--model "$TINY_MODEL"} --continue ${TINY_MCP_CONFIG:+--mcp-config "$TINY_MCP_CONFIG"} --permission-mode bypassPermissions \
+    "The infrastructure restarted your session. Pick up your task where the transcript leaves off; if it was already complete, say so and stop."
+  code=$?
+  echo "$code" > "$STATE/headless-done"
+fi
+tiny-notify --exited "$code" 2>/dev/null || true
+echo
+echo "tiny: agent exited — session stays for inspection"
+while :; do sleep 3600; done
+RUNEOF
+  else
+    cat > "$1" <<'RUNEOF'
+#!/bin/sh
+STATE="${TINY_STATE:-/workspace/.tiny}"
+# --mcp-config is variadic: keep a flag after it so the prompt is not eaten.
+claude -p ${TINY_MODEL:+--model "$TINY_MODEL"} ${TINY_MCP_CONFIG:+--mcp-config "$TINY_MCP_CONFIG"} --permission-mode bypassPermissions "${TINY_TASK:-No task was given. Say so and stop.}"
+code=$?
+echo "$code" > "$STATE/headless-done"
+tiny-notify --exited "$code" 2>/dev/null || true
+echo
+echo "tiny: agent exited — session stays for inspection"
+while :; do sleep 3600; done
+RUNEOF
+  fi
+}
+# --- end headless run ---
+HEADLESS=""
+[ "$AGENT" = "claude" ] && [ "${TINY_HEADLESS:-}" = "true" ] && HEADLESS=1
+
 # The agent runs inside tmux so a human can attach mid-thought and detach
 # without stopping anything. tmux execs its argument directly (no shell), so
 # the command lives in a script — one argument, shell semantics preserved.
@@ -462,7 +510,9 @@ RUN="$WORKSPACE/.tiny/run.sh"
 if [ -f "$MARKER" ]; then
   echo "tiny: workspace has history — resuming"
   RESUMING=1
-  if [ "$AGENT" = "gemini" ]; then
+  if [ -n "$HEADLESS" ]; then
+    write_headless_run "$RUN" resume
+  elif [ "$AGENT" = "gemini" ]; then
     cat > "$RUN" <<'RUNEOF'
 #!/bin/sh
 # --resume latest reopens the newest chat for this folder; -i hands it the
@@ -526,7 +576,9 @@ RUNEOF
 else
   date -u +%FT%TZ > "$MARKER"
   echo "tiny: fresh session — starting task"
-  if [ "$AGENT" = "gemini" ]; then
+  if [ -n "$HEADLESS" ]; then
+    write_headless_run "$RUN" fresh
+  elif [ "$AGENT" = "gemini" ]; then
     cat > "$RUN" <<'RUNEOF'
 #!/bin/sh
 # -i runs the task as the first prompt and stays interactive.

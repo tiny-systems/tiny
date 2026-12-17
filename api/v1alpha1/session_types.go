@@ -28,6 +28,7 @@ import (
 // optionally a task to start on.
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || self.agent != 'command' || (has(self.command) && size(self.command) > 0)",message="agent command needs a command"
 // +kubebuilder:validation:XValidation:rule="!has(self.command) || size(self.command) == 0 || (has(self.agent) && self.agent == 'command')",message="command requires agent command"
+// +kubebuilder:validation:XValidation:rule="!has(self.headless) || !self.headless || !has(self.agent) || self.agent == 'claude'",message="headless requires agent claude"
 type SessionSpec struct {
 	// Task the agent starts with. Optional — a session without one boots
 	// the agent idle, ready for a human to attach and talk.
@@ -54,6 +55,14 @@ type SessionSpec struct {
 	// +kubebuilder:validation:MaxItems=32
 	// +optional
 	Command []string `json:"command,omitempty"`
+	// Headless runs the task as one turn of `claude -p` and ends the
+	// session when the turn does, instead of keeping an interactive agent
+	// open. Nobody can attach to it or send it messages, and the session
+	// goes Done (or Failed) on its own. Anthropic bills this as Agent SDK
+	// use, which the monthly API credit of a Claude plan covers where an
+	// interactive session is refused. Claude only.
+	// +optional
+	Headless bool `json:"headless,omitempty"`
 	// Model overrides the agent's default model (claude --model,
 	// codex -m, gemini -m). Unset means the agent's own default.
 	// +optional
