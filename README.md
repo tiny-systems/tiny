@@ -351,6 +351,7 @@ transcript resumes.
 | `tiny answer <question> <text>` | answer a ✳ card — and perform its action, as you |
 | `echo "…" \| tiny deliver <session> --ensure --origin "github:o/r#3"` | pipe a message into a session's inbox; `--origin` remembers where the work came from, so a blocked session can be reported back there |
 | `tiny setup` | interactive setup — and rotation: token, repo key |
+| `tiny new --headless "fix the flaky test"` | a run-once helper: the task runs as one turn of `claude -p` and the session goes Done or Failed by itself; nobody can attach or message it. Anthropic bills `-p` as Agent SDK use, which a Claude plan's monthly API credit covers. Claude only; a greenhouse set up before v0.19.51 needs `tiny init` first |
 | `tiny profile save work` | name a cluster/namespace target; use anywhere with `-p work` (`tiny profile list`, `tiny profile delete`) |
 | `tiny init` | install or upgrade the runtime on a cluster; scriptable for CI (`--context X -n Y --yes`) |
 | `tiny upgrade` | update the binary (checksum-verified, never downgrades), then run `tiny init` per cluster |

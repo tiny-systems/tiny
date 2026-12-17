@@ -92,6 +92,8 @@ type Row struct {
 	// InboxWait is why a message in its inbox hasn't gone in yet, nil when
 	// nothing is held up (status.inboxWait).
 	InboxWait *agentsv1.InboxWait
+	// Headless is a run-once helper: one turn of claude -p, no messages.
+	Headless bool
 	// Owner is the person the session works for; CollabOpen and About are
 	// its standing offer to take requests.
 	Owner      string
@@ -327,6 +329,7 @@ func join(sessions []agentsv1.Session, questions []agentsv1.Question, live map[s
 			Asleep:     asleep && !waking,
 			Waking:     waking,
 			Command:    se.Spec.Agent == commandAgent,
+			Headless:   se.Spec.Headless,
 			Agent:      se.Spec.Agent,
 			Owner:      se.Spec.Owner,
 			CollabOpen: se.Spec.Collaboration != nil && se.Spec.Collaboration.Open,
@@ -549,6 +552,10 @@ type CreateOpts struct {
 	// allow-list when it lacks them; otherwise Create refuses with a
 	// *MissingHostsError naming them.
 	AllowHosts bool
+	// Headless runs the task as one turn of claude -p and finishes on its
+	// own (a run-once helper): nobody can message it. Claude only, and it
+	// needs a task.
+	Headless bool
 	// Owner is the person the session works for; empty is whoever this
 	// client is (Me).
 	Owner string
@@ -556,6 +563,31 @@ type CreateOpts struct {
 
 // serviceAccountPrefix starts every service account's username.
 const serviceAccountPrefix = "system:serviceaccount:"
+
+// headlessPruned words the refusal of a runtime too old for headless the
+// way the app and CLI say it; any other refusal is returned as it is.
+func headlessPruned(want agentsv1.SessionSpec, se *agentsv1.Session, err error) error {
+	if want.Headless && !se.Spec.Headless && strings.Contains(err.Error(), "dropped: headless. ") {
+		return errors.New("this greenhouse's runtime predates run-once helpers; update its runtime (tiny init, or Update runtime in the app), then try again")
+	}
+	return err
+}
+
+// checkHeadless refuses a run-once helper that can't be one: it needs a
+// task, and only Claude Code runs a turn of claude -p.
+func checkHeadless(o CreateOpts) error {
+	switch {
+	case !o.Headless:
+		return nil
+	case len(o.Command) > 0:
+		return errors.New("a command session already runs once; drop --headless")
+	case o.Agent != "" && o.Agent != workload.AgentClaude:
+		return fmt.Errorf("only Claude Code helpers can run once (claude -p); %s can't", o.Agent)
+	case strings.TrimSpace(o.Task) == "":
+		return errors.New("a headless helper needs a task: it runs once and can't be messaged")
+	}
+	return nil
+}
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
 	if o.Channel != "" {
@@ -578,6 +610,10 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		ObjectMeta: metav1.ObjectMeta{Namespace: s.Kube.Namespace},
 		Spec:       agentsv1.SessionSpec{Task: o.Task, Repo: o.Repo, Image: o.Image, Agent: o.Agent, Model: o.Model},
 	}
+	if err := checkHeadless(o); err != nil {
+		return nil, err
+	}
+	se.Spec.Headless = o.Headless
 	if len(o.Command) > 0 {
 		if o.Agent != "" && o.Agent != commandAgent {
 			return nil, fmt.Errorf("a command session runs no agent; drop --agent %s", o.Agent)
@@ -590,7 +626,7 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		se.Annotations = map[string]string{}
 	}
 	if o.Handoff {
-		se.Annotations[workload.HandoffAnnotation] = "true"
+		se.Annotations[workload.HandoffAnnotation] = trueWord
 	}
 	se.Spec.Playbook = o.Playbook
 	if o.CPU != "" || o.Memory != "" {
@@ -646,7 +682,9 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 		return nil, err
 	}
 	if err := workload.RefuseIfPruned(ctx, s.Kube.Client, want, se); err != nil {
-		return nil, err
+		// The one field an older runtime drops here is headless: say what
+		// to do in the words the app and CLI use.
+		return nil, headlessPruned(want, se, err)
 	}
 	// No manager exists: the creator materialises the workload, and the
 	// ownerRef ties its lifetime to the Session CR.

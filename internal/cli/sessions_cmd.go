@@ -96,6 +96,7 @@ func newNewCmd() *cobra.Command {
 	var noAttachHint bool
 	var idleSleep string
 	var owner string
+	var headless bool
 	cmd := &cobra.Command{
 		Use:   "new [task]",
 		Short: "Start a coding-agent session on the cluster",
@@ -151,7 +152,7 @@ func newNewCmd() *cobra.Command {
 				Name: name, Task: task, Repo: repo,
 				Image: image, Agent: agent, Model: model,
 				CPU: cpu, Memory: memory, User: user, Unconfined: unconfined, RuntimeClass: runtimeClass,
-				IdleSleep: sleepAfter, AllowHosts: allowHosts, Channel: channel, Owner: owner,
+				IdleSleep: sleepAfter, AllowHosts: allowHosts, Channel: channel, Owner: owner, Headless: headless,
 				// A shipped folder arrives after the pod starts, so the
 				// entrypoint must wait for it instead of starting the agent
 				// on an empty workspace.
@@ -180,7 +181,9 @@ func newNewCmd() *cobra.Command {
 				fmt.Println("  attaching — detach with ctrl-q d")
 				return store.Attach(cmd.Context(), se.Name, pod)
 			}
-			if !noAttachHint {
+			if !noAttachHint && headless {
+				fmt.Printf("    runs once and finishes; watch it:  tiny\n")
+			} else if !noAttachHint {
 				fmt.Printf("    watch and answer:  tiny\n")
 			}
 			return nil
@@ -196,6 +199,7 @@ func newNewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&memory, "memory", "", "memory request and limit (e.g. 4Gi)")
 	cmd.Flags().Int64Var(&user, "user", 0, "uid to run as, for images wired to a specific user (buildah: 1000)")
 	cmd.Flags().StringVar(&channel, "channel", "", "start the helper in this channel: it is labeled with it and starts from the channel's topic (see tiny channel)")
+	cmd.Flags().BoolVar(&headless, "headless", false, "run the task once as one turn of claude -p and finish (no attaching or messages; a Claude plan's API credit pays for it)")
 	cmd.Flags().StringVar(&owner, "owner", "", "start the session as this owner (for trying two people on one machine)")
 	_ = cmd.Flags().MarkHidden("owner")
 	cmd.Flags().StringVar(&runtimeClass, "runtime-class", "", "run the session under a sandboxed runtime the cluster provides, e.g. gvisor or kata (the RuntimeClass must exist); default: the namespace sandbox (tiny sandbox), none to opt out")
