@@ -595,3 +595,50 @@ func TestDeliveryLineIsFramed(t *testing.T) {
 		t.Fatalf("delivery line has a raw newline or ESC: %q", got)
 	}
 }
+
+// A side counts as the viewer's only when its helper really is theirs: a
+// member could make a request naming a helper that doesn't exist with
+// someone else's name on it, and it must not land in their list.
+func TestRequestsIgnoreAForgedSide(t *testing.T) {
+	toGhost := openRequest("r-to-ghost")
+	toGhost.Spec.To = agentsv1.RequestParty{Session: "ghost", Owner: maksym}
+	fromGhost := openRequest("r-from-ghost")
+	fromGhost.Spec.From = agentsv1.RequestParty{Session: "ghost", Owner: maksym}
+	fromGhost.Spec.To = agentsv1.RequestParty{Session: poName, Owner: yuliya}
+	// dev is a real helper of Maksym's, but here it carries Yuliya's name.
+	wrongName := openRequest("r-wrong-name")
+	wrongName.Spec.To = agentsv1.RequestParty{Session: devName, Owner: yuliya}
+	// Yuliya's helper is gone, but she wrote on its side: still hers.
+	gone := openRequest("r-gone")
+	gone.Spec.From = agentsv1.RequestParty{Session: "gone", Owner: yuliya}
+	gone.Status.Messages[0].ApprovedBy = yuliya
+	mk, yu, _ := requestFixture(t, nil, toGhost, fromGhost, wrongName, gone)
+
+	list, err := mk.Requests(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "r-gone" || list[0].MySide != "to" {
+		t.Fatalf("maksym's requests = %+v", list)
+	}
+	if _, err := mk.Request(t.Context(), "r-to-ghost"); err == nil {
+		t.Fatal("maksym read a request that only names him")
+	}
+	list, err = yu.Requests(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, v := range list {
+		got[v.Name] = v.MySide
+	}
+	want := map[string]string{"r-to-ghost": "from", "r-from-ghost": "to", "r-wrong-name": "from", "r-gone": "from"}
+	if len(got) != len(want) {
+		t.Fatalf("yuliya's requests = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("yuliya's requests = %v, want %v", got, want)
+		}
+	}
+}

@@ -23,6 +23,7 @@ import (
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 	"github.com/tiny-systems/tiny/internal/addons"
 	"github.com/tiny-systems/tiny/internal/kube"
+	"github.com/tiny-systems/tiny/internal/requests"
 	"github.com/tiny-systems/tiny/internal/roles"
 	"github.com/tiny-systems/tiny/internal/sessions"
 	"github.com/tiny-systems/tiny/internal/settings"
@@ -237,6 +238,20 @@ var memberKeyRows = []struct {
 			s.Spec.Inbox = []agentsv1.InboxMessage{{ID: "m1", Text: "hers instead"}}
 		}, client.DryRunAll)
 	}, "this is someone else's helper"},
+	{"drop the oldest message from a full open helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) { s.Spec.Inbox = s.Spec.Inbox[1:] }, client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"reorder an open helper's inbox", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) {
+			s.Spec.Inbox[0], s.Spec.Inbox[1] = s.Spec.Inbox[1], s.Spec.Inbox[0]
+			s.Spec.Inbox = append(s.Spec.Inbox[1:], agentsv1.InboxMessage{ID: "m-new", Text: "hi"})
+		}, client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"send a message under an id already there", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) {
+			s.Spec.Inbox = append(s.Spec.Inbox[1:], agentsv1.InboxMessage{ID: "m5", Text: "hi"})
+		}, client.DryRunAll)
+	}, "this is someone else's helper"},
 	{"rewrite a message in an open helper", func(ctx context.Context, r *memberRig) error {
 		return r.editSession(ctx, "open", func(s *agentsv1.Session) { s.Spec.Inbox[0].Text = "changed" }, client.DryRunAll)
 	}, "this is someone else's helper"},
@@ -297,7 +312,52 @@ var memberKeyRows = []struct {
 			ms[0].Text = "something else"
 			return ms
 		})
-	}, "you can only write your own side of a request"},
+	}, "a request's thread only grows, one message at a time"},
+	{"rewrite a message while adding one", func(ctx context.Context, r *memberRig) error {
+		return r.editThread(ctx, func(ms []agentsv1.RequestMessage) []agentsv1.RequestMessage {
+			ms[0].Text = "something else"
+			return append(ms, agentsv1.RequestMessage{ID: "m2", Side: agentsv1.SideFrom, Intent: "comment", Text: "and"})
+		})
+	}, "a request's thread only grows, one message at a time"},
+	{"add a message under an id already there", func(ctx context.Context, r *memberRig) error {
+		return r.editThread(ctx, func(ms []agentsv1.RequestMessage) []agentsv1.RequestMessage {
+			return append(ms, agentsv1.RequestMessage{ID: "m1", Side: agentsv1.SideFrom, Intent: "comment", Text: "and"})
+		})
+	}, "a request's thread only grows, one message at a time"},
+	{"resolve a request without a message", func(ctx context.Context, r *memberRig) error {
+		return r.editThreadStatus(ctx, func(st *agentsv1.RequestStatus) {
+			st.State, st.Resolution = agentsv1.StateClosed, "done"
+		})
+	}, "a request's thread only grows, one message at a time"},
+	{"rewrite a request's plan", func(ctx context.Context, r *memberRig) error {
+		return r.editThreadStatus(ctx, func(st *agentsv1.RequestStatus) {
+			st.Messages = append(st.Messages, agentsv1.RequestMessage{ID: "m2", Side: agentsv1.SideFrom,
+				Intent: "comment", Text: "and"})
+			st.Plan = "her plan"
+		})
+	}, "that message doesn't fit where the request stands"},
+	{"mark a request delivered without delivering", func(ctx context.Context, r *memberRig) error {
+		return r.editThreadStatus(ctx, func(st *agentsv1.RequestStatus) {
+			st.Messages = append(st.Messages, agentsv1.RequestMessage{ID: "m2", Side: agentsv1.SideFrom,
+				Intent: "comment", Text: "and"})
+			st.Delivered = "https://example.com/done"
+		})
+	}, "that message doesn't fit where the request stands"},
+	{"answer her own question", func(ctx context.Context, r *memberRig) error {
+		return r.editThreadStatus(ctx, func(st *agentsv1.RequestStatus) {
+			st.Messages = append(st.Messages, agentsv1.RequestMessage{ID: "m2", Side: agentsv1.SideFrom,
+				Intent: "answer", Text: "answered"})
+			st.State, st.Resolution = agentsv1.StateClosed, "answered"
+		})
+	}, "that message doesn't fit where the request stands"},
+	{"swap a request's sides", func(ctx context.Context, r *memberRig) error {
+		return r.editThreadSpec(ctx, func(sp *agentsv1.RequestSpec) { sp.From, sp.To = sp.To, sp.From })
+	}, "a request's sides can't be changed"},
+	{"point her request at another helper", func(ctx context.Context, r *memberRig) error {
+		return r.editThreadSpec(ctx, func(sp *agentsv1.RequestSpec) {
+			sp.To = agentsv1.RequestParty{Session: "owners", Owner: r.adminName}
+		})
+	}, "a request's sides can't be changed"},
 	{"sign a message with the owner's name", func(ctx context.Context, r *memberRig) error {
 		return r.editThread(ctx, func(ms []agentsv1.RequestMessage) []agentsv1.RequestMessage {
 			return append(ms, agentsv1.RequestMessage{ID: "m2", Side: agentsv1.SideFrom, Intent: "comment",
@@ -339,7 +399,7 @@ func (r *memberRig) seedHelpers(t *testing.T) {
 		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "open"},
 			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.adminName,
 				Collaboration: &agentsv1.Collaboration{Open: true, About: "the owner's work"},
-				Inbox:         []agentsv1.InboxMessage{{ID: "m0", Text: "the owner's own message"}}}},
+				Inbox:         fullInbox()}},
 		&agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "her-thread"},
 			Spec: agentsv1.RequestSpec{
 				From:  agentsv1.RequestParty{Session: "hers", Owner: r.me},
@@ -363,6 +423,7 @@ func (r *memberRig) seedHelpers(t *testing.T) {
 	if err := r.admin.Get(ctx, key("her-thread"), thread); err != nil {
 		t.Fatal(err)
 	}
+	thread.Status.State = agentsv1.StateOpen
 	thread.Status.Messages = []agentsv1.RequestMessage{{ID: "m1", Side: agentsv1.SideFrom, Intent: "comment",
 		Text: "her question", ApprovedBy: r.me}}
 	if err := r.admin.Status().Update(ctx, thread); err != nil {
@@ -407,6 +468,36 @@ func (r *memberRig) editSession(ctx context.Context, name string, edit func(*age
 	}
 	edit(s)
 	return r.c.Update(ctx, s, opts...)
+}
+
+// fullInbox is 20 of the owner's messages, m0 to m19: as many as an inbox
+// keeps.
+func fullInbox() []agentsv1.InboxMessage {
+	in := make([]agentsv1.InboxMessage, 20)
+	for i := range in {
+		in[i] = agentsv1.InboxMessage{ID: fmt.Sprintf("m%d", i), Text: "the owner's own message"}
+	}
+	return in
+}
+
+// editThreadStatus rewrites her-thread's whole status with her key.
+func (r *memberRig) editThreadStatus(ctx context.Context, edit func(*agentsv1.RequestStatus)) error {
+	req := &agentsv1.Request{}
+	if err := r.c.Get(ctx, key("her-thread"), req); err != nil {
+		return err
+	}
+	edit(&req.Status)
+	return r.c.Status().Update(ctx, req, client.DryRunAll)
+}
+
+// editThreadSpec rewrites her-thread's sides with her key.
+func (r *memberRig) editThreadSpec(ctx context.Context, edit func(*agentsv1.RequestSpec)) error {
+	req := &agentsv1.Request{}
+	if err := r.c.Get(ctx, key("her-thread"), req); err != nil {
+		return err
+	}
+	edit(&req.Spec)
+	return r.c.Update(ctx, req, client.DryRunAll)
 }
 
 // editThread rewrites the messages of request her-thread with her key.
@@ -711,5 +802,121 @@ func TestNobodyChangesAnOwner(t *testing.T) {
 	s.Spec.Owner = r.adminName
 	if err := r.admin.Update(ctx, s); err != nil {
 		t.Fatalf("giving an unowned helper an owner: %v", err)
+	}
+}
+
+// TestMemberRequestFlow: the app's own request flow works for a member,
+// turn by turn, through her key: she asks the owner's open helper, accepts
+// its plan, accepts its delivery, reopens and declines. Every turn of
+// hers goes through tiny-member-request-turns.
+func TestMemberRequestFlow(t *testing.T) {
+	r := newMemberRig(t)
+	r.seedHelpers(t)
+	ctx := context.Background()
+	eventually(t, func() error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) { s.Spec.Task = "mine now" })
+	}, "this is someone else's helper")
+
+	cards := 0
+	// turn has the person answer a card her helper (or his) drafted.
+	turn := func(store *sessions.Store, c client.Client, person string, p requests.DraftParams) {
+		t.Helper()
+		cards++
+		name := fmt.Sprintf("card-%d", cards)
+		q := &agentsv1.Question{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: name},
+			Spec: agentsv1.QuestionSpec{
+				Text: "send this?", Options: []string{p.Drafts[0].Label, requests.DontSend}, For: []string{person},
+				Session: agentsv1.SessionRef{Name: p.Session},
+				Action:  &agentsv1.QuestionAction{Type: agentsv1.ActionSendRequest, Params: p.Map()},
+			}}
+		if err := c.Create(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Answer(ctx, name, p.Drafts[0].Label); err != nil {
+			t.Fatalf("%s answering %s: %v", person, name, err)
+		}
+		if err := c.Get(ctx, key(name), q); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(q.Status.Result, "sent on request") {
+			t.Fatalf("%s's turn %s: %q", person, p.Drafts[0].Intent, q.Status.Result)
+		}
+	}
+	reply := func(req, session, proposal string, d requests.Draft) requests.DraftParams {
+		d.Label = "Send"
+		return requests.DraftParams{Request: req, Session: session, Proposal: proposal,
+			Drafts: []requests.Draft{d}, Suggested: "Send"}
+	}
+
+	// She opens a request from hers to the owner's open helper.
+	turn(r.store, r.c, r.me, requests.DraftParams{
+		Session: "hers", To: "open", Kind: agentsv1.RequestQuestion, Title: "can you help",
+		Drafts:    []requests.Draft{{Label: "Ask", Intent: agentsv1.IntentComment, Text: "can you help"}},
+		Suggested: "Ask",
+	})
+	list := &agentsv1.RequestList{}
+	if err := r.admin.List(ctx, list, client.InNamespace("bp")); err != nil {
+		t.Fatal(err)
+	}
+	var req string
+	for _, it := range list.Items {
+		if strings.HasPrefix(it.Name, "r-") {
+			req = it.Name
+		}
+	}
+	if req == "" {
+		t.Fatal("her request was not made")
+	}
+	// He proposes; she accepts the plan.
+	turn(r.adminStore, r.admin, r.adminName, reply(req, "open", "",
+		requests.Draft{Intent: agentsv1.IntentPropose, Text: "plan A"}))
+	turn(r.store, r.c, r.me, reply(req, "hers", "m2",
+		requests.Draft{Intent: agentsv1.IntentAccept, Text: "yes"}))
+	// He delivers; she accepts the delivery, reopens it, comments, declines.
+	turn(r.adminStore, r.admin, r.adminName, reply(req, "open", "",
+		requests.Draft{Intent: agentsv1.IntentDeliver, Text: "done", Link: "https://example.com/pr/1"}))
+	turn(r.store, r.c, r.me, reply(req, "hers", "",
+		requests.Draft{Intent: agentsv1.IntentAccept, Text: "thanks"}))
+	turn(r.store, r.c, r.me, reply(req, "hers", "",
+		requests.Draft{Intent: agentsv1.IntentReopen, Text: "it broke again"}))
+	turn(r.store, r.c, r.me, reply(req, "hers", "",
+		requests.Draft{Intent: agentsv1.IntentComment, Text: "still broken"}))
+	turn(r.store, r.c, r.me, reply(req, "hers", "",
+		requests.Draft{Intent: agentsv1.IntentDecline, Text: "never mind"}))
+
+	got := &agentsv1.Request{}
+	if err := r.admin.Get(ctx, key(req), got); err != nil {
+		t.Fatal(err)
+	}
+	st := got.Status
+	if len(st.Messages) != 8 || st.State != agentsv1.StateClosed || st.Resolution != "declined" ||
+		st.Plan != "plan A" || st.Delivered != "" || st.PendingProposal != "" {
+		t.Fatalf("request after the flow = %+v", st)
+	}
+
+	// A request she makes naming a helper that doesn't exist, with the
+	// owner's name on it, is let in but is nobody's: it never shows in the
+	// owner's list.
+	forged := &agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "forged"},
+		Spec: agentsv1.RequestSpec{
+			From:  agentsv1.RequestParty{Session: "hers", Owner: r.me},
+			To:    agentsv1.RequestParty{Session: "ghost", Owner: r.adminName},
+			Kind:  agentsv1.RequestQuestion,
+			Title: "t",
+		}}
+	if err := r.c.Create(ctx, forged); err != nil {
+		t.Fatal(err)
+	}
+	views, err := r.adminStore.Requests(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range views {
+		if v.Name == "forged" {
+			t.Fatalf("the owner's list shows a request that only names him: %+v", v)
+		}
+	}
+	if _, err := r.adminStore.Request(ctx, "forged"); err == nil {
+		t.Fatal("the owner could read a request that only names him")
 	}
 }

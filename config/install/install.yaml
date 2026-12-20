@@ -367,14 +367,15 @@ spec:
 # requests. A helper she starts is hers and runs confined as the default
 # user. On someone else's helper she may do one thing: add one message to
 # its inbox while it is open for collaboration (delivering a request).
-# Messages already there stay as they are (the oldest may fall off a full
-# inbox of 20, as every sender's append does); every other spec field,
-# the labels, annotations, owner references and finalizers must stay as
-# they are. The list below names every spec field but inbox;
-# policyfields_test.go fails when the CRD grows one that isn't listed.
-# On a request she is a party to, she writes her own side's messages
-# only, and never rewrites the thread. Matches member keys only: the
-# owner, runners and controllers are untouched.
+# The inbox after is the inbox before plus one message at the end, with a
+# new id; a full inbox of 20 drops its oldest as it takes the new one, as
+# every sender's append does. Every other spec field, the labels,
+# annotations, owner references and finalizers stay as they are. The
+# list below names every spec field but inbox; policyfields_test.go fails
+# when the CRD grows one that isn't listed. A request she is a party to
+# keeps its sides once made (tiny-member-request-turns governs its
+# thread). Matches member keys only: the owner, runners and controllers
+# are untouched.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -413,11 +414,6 @@ spec:
       expression: "oldObject.spec.?inbox.orValue([])"
     - name: newInbox
       expression: "object.spec.?inbox.orValue([])"
-    # A request's thread, for requests/status writes.
-    - name: oldMessages
-      expression: "oldObject.?status.?messages.orValue([])"
-    - name: newMessages
-      expression: "object.?status.?messages.orValue([])"
     - name: collabInbox
       expression: >-
         oldObject.spec.?collaboration.?open.orValue(false) &&
@@ -445,9 +441,12 @@ spec:
         object.metadata.?annotations == oldObject.metadata.?annotations &&
         object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
         object.metadata.?finalizers == oldObject.metadata.?finalizers &&
-        size(variables.newInbox) <= size(variables.oldInbox) + 1 &&
-        variables.oldInbox.all(m, m in variables.newInbox ||
-          (size(variables.oldInbox) >= 20 && m == variables.oldInbox[0]))
+        ((size(variables.newInbox) == size(variables.oldInbox) + 1 &&
+          variables.newInbox.slice(0, size(variables.oldInbox)) == variables.oldInbox) ||
+         (size(variables.oldInbox) >= 20 && size(variables.newInbox) == size(variables.oldInbox) &&
+          variables.newInbox.slice(0, size(variables.oldInbox) - 1) ==
+            variables.oldInbox.slice(1, size(variables.oldInbox)))) &&
+        !variables.oldInbox.exists(m, m.id == variables.newInbox[size(variables.newInbox) - 1].id)
   validations:
     - expression: >-
         !variables.session || request.operation != 'CREATE' ||
@@ -481,17 +480,15 @@ spec:
           [oldObject.spec.from.?owner.orValue(''), oldObject.spec.to.?owner.orValue('')]
             .exists(o, o == request.userInfo.username)))
       message: "this request isn't yours"
-    # Her own side only: the thread so far stays as it was, and every new
-    # message is from a side whose helper is hers, approved by her if by
-    # anyone.
+    # Nothing in the app changes a request's spec after it is made. (On a
+    # request that wasn't hers, the rule above speaks.)
     - expression: >-
-        !variables.isRequest || request.?subResource.orValue('') != 'status' ||
-        (variables.oldMessages.all(m, m in variables.newMessages) &&
-         variables.newMessages.all(m, m in variables.oldMessages ||
-           (((m.side == 'from' && object.spec.from.?owner.orValue('') == request.userInfo.username) ||
-             (m.side == 'to' && object.spec.to.?owner.orValue('') == request.userInfo.username)) &&
-            m.?approvedBy.orValue(request.userInfo.username) == request.userInfo.username)))
-      message: "you can only write your own side of a request"
+        !variables.isRequest || request.operation != 'UPDATE' ||
+        request.?subResource.orValue('') == 'status' ||
+        ![oldObject.spec.from.?owner.orValue(''), oldObject.spec.to.?owner.orValue('')]
+          .exists(o, o == request.userInfo.username) ||
+        object.spec == oldObject.spec
+      message: "a request's sides can't be changed"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -501,9 +498,144 @@ spec:
   policyName: tiny-member-sessions
   validationActions: ["Deny"]
 ---
+# A member's turn on a request's thread, the way the app takes it
+# (internal/requests/turns.go): exactly one message appended at the end
+# with a new id, on a side whose helper is hers and approved by her if by
+# anyone, and the request's state, resolution, plan, pending proposal,
+# delivery and hand-over exactly what that message makes them. Nothing
+# else changes without a message.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-request-turns
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["requests/status"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: before
+      expression: "oldObject.?status.?messages.orValue([])"
+    - name: after
+      expression: "object.?status.?messages.orValue([])"
+    - name: appended
+      expression: >-
+        size(variables.after) == size(variables.before) + 1 &&
+        variables.after.slice(0, size(variables.before)) == variables.before &&
+        !variables.before.exists(x, x.id == variables.after[size(variables.before)].id)
+    # Evaluated only once appended holds.
+    - name: m
+      expression: "variables.after[size(variables.before)]"
+    - name: link
+      expression: "variables.m.?link.orValue('')"
+    - name: oState
+      expression: "oldObject.?status.?state.orValue('')"
+    - name: oRes
+      expression: "oldObject.?status.?resolution.orValue('')"
+    - name: oPend
+      expression: "oldObject.?status.?pendingProposal.orValue('')"
+    - name: oPlan
+      expression: "oldObject.?status.?plan.orValue('')"
+    - name: oDel
+      expression: "oldObject.?status.?delivered.orValue('')"
+    - name: oHand
+      expression: "oldObject.?status.?handledIn.orValue('')"
+    - name: first
+      expression: "variables.oState == '' && size(variables.before) == 0"
+    - name: proposal
+      expression: "variables.before.filter(x, x.id == variables.oPend)"
+    - name: legal
+      expression: >-
+        variables.first ?
+          (variables.m.side == 'from' && variables.m.intent in ['comment', 'propose']) :
+          ((variables.oState != 'closed' || variables.m.intent == 'reopen') &&
+           (variables.m.intent in ['comment', 'decline'] ||
+            (variables.m.intent == 'propose' && variables.oState in ['open', 'proposed']) ||
+            (variables.m.intent == 'accept' &&
+              ((variables.oState == 'proposed' && size(variables.proposal) == 1 &&
+                variables.proposal[0].side != variables.m.side &&
+                variables.m.?accepts.orValue('') == variables.oPend) ||
+               (variables.oState == 'delivered' && variables.m.side == 'from'))) ||
+            (variables.m.intent == 'answer' && variables.m.side == 'to' &&
+              variables.oState in ['open', 'proposed']) ||
+            (variables.m.intent == 'deliver' && variables.m.side == 'to' &&
+              variables.oState in ['agreed', 'building'] && variables.link != '') ||
+            (variables.m.intent == 'reopen' && variables.m.side == 'from' &&
+              (variables.oState == 'delivered' ||
+               (variables.oState == 'closed' && variables.oRes in ['done', 'answered']))) ||
+            (variables.m.intent == 'redirect' && variables.m.side == 'to' && variables.link != '')))
+    - name: wantState
+      expression: >-
+        variables.first ? (variables.m.intent == 'comment' ? 'open' : 'proposed') :
+        variables.m.intent == 'comment' ?
+          (variables.oState == 'agreed' && variables.m.side == 'to' ? 'building' : variables.oState) :
+        variables.m.intent == 'propose' ? 'proposed' :
+        variables.m.intent == 'accept' ? (variables.oState == 'proposed' ? 'agreed' : 'closed') :
+        variables.m.intent == 'deliver' ? 'delivered' :
+        variables.m.intent == 'reopen' ? 'open' :
+        'closed'
+    - name: wantRes
+      expression: >-
+        variables.m.intent == 'accept' && variables.oState == 'delivered' ? 'done' :
+        variables.m.intent == 'answer' ? 'answered' :
+        variables.m.intent == 'decline' ? 'declined' :
+        variables.m.intent == 'redirect' ? 'handled' :
+        variables.m.intent == 'reopen' ? '' :
+        variables.oRes
+    - name: wantPend
+      expression: >-
+        variables.m.intent == 'propose' ? variables.m.id :
+        variables.m.intent in ['accept', 'answer', 'decline', 'redirect'] ? '' :
+        variables.oPend
+    - name: wantPlan
+      expression: >-
+        variables.m.intent == 'accept' && variables.oState == 'proposed' ?
+          variables.proposal[0].text : variables.oPlan
+    - name: wantDel
+      expression: >-
+        variables.m.intent == 'deliver' ? variables.link :
+        variables.m.intent == 'reopen' ? '' : variables.oDel
+    - name: wantHand
+      expression: "variables.m.intent == 'redirect' ? variables.link : variables.oHand"
+  validations:
+    - expression: "variables.appended"
+      message: "a request's thread only grows, one message at a time"
+    - expression: >-
+        !variables.appended ||
+        (((variables.m.side == 'from' && object.spec.from.?owner.orValue('') == request.userInfo.username) ||
+          (variables.m.side == 'to' && object.spec.to.?owner.orValue('') == request.userInfo.username)) &&
+         variables.m.?approvedBy.orValue(request.userInfo.username) == request.userInfo.username)
+      message: "you can only write your own side of a request"
+    - expression: >-
+        !variables.appended ||
+        (variables.legal &&
+         object.?status.?state.orValue('') == variables.wantState &&
+         object.?status.?resolution.orValue('') == variables.wantRes &&
+         object.?status.?pendingProposal.orValue('') == variables.wantPend &&
+         object.?status.?plan.orValue('') == variables.wantPlan &&
+         object.?status.?delivered.orValue('') == variables.wantDel &&
+         object.?status.?handledIn.orValue('') == variables.wantHand)
+      message: "that message doesn't fit where the request stands"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-request-turns
+spec:
+  policyName: tiny-member-request-turns
+  validationActions: ["Deny"]
+---
 # A request a member writes names each helper's real owner: every Session
 # in the namespace is a param, and a side that names it must carry its
-# owner. (A side naming no Session that exists has nothing to check.)
+# owner. A side naming no Session that exists has nothing to check here;
+# the app counts such a side as nobody's (Store.Requests).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

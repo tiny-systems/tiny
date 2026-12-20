@@ -113,9 +113,13 @@ func (s *Store) Requests(ctx context.Context) ([]RequestView, error) {
 	if err != nil {
 		return nil, err
 	}
+	owners, err := s.sessionOwners(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []RequestView
 	for i := range list.Items {
-		if v := requestView(&list.Items[i], id.Username, drafts); v.MySide != "" {
+		if v := requestView(&list.Items[i], id.Username, drafts, owners); v.MySide != "" {
 			out = append(out, v)
 		}
 	}
@@ -139,7 +143,11 @@ func (s *Store) Request(ctx context.Context, name string) (RequestView, error) {
 	if err != nil {
 		return RequestView{}, err
 	}
-	v := requestView(r, id.Username, drafts)
+	owners, err := s.sessionOwners(ctx)
+	if err != nil {
+		return RequestView{}, err
+	}
+	v := requestView(r, id.Username, drafts, owners)
 	if v.MySide == "" {
 		return RequestView{}, fmt.Errorf("request %s is between %s and %s", name,
 			orDefault(r.Spec.From.Owner, r.Spec.From.Session), orDefault(r.Spec.To.Owner, r.Spec.To.Session))
@@ -173,7 +181,38 @@ func (s *Store) pendingDrafts(ctx context.Context) ([]pendingDraft, error) {
 	return out, nil
 }
 
-func requestView(r *agentsv1.Request, me string, drafts []pendingDraft) RequestView {
+// sessionOwners maps every Session in the namespace to its owner.
+func (s *Store) sessionOwners(ctx context.Context) (map[string]string, error) {
+	list := &agentsv1.SessionList{}
+	if err := s.Kube.Client.List(ctx, list, client.InNamespace(s.Kube.Namespace)); err != nil {
+		return nil, err
+	}
+	owners := make(map[string]string, len(list.Items))
+	for _, se := range list.Items {
+		owners[se.Name] = se.Spec.Owner
+	}
+	return owners, nil
+}
+
+// sideIsMine says whether a request's side really is the viewer's. The
+// owner a side names is written by whoever made the request, and a
+// member can make one that names a helper that doesn't exist with
+// someone else's name on it. So a side is the viewer's when it names her
+// and its helper is hers, or, once that helper is gone, when she approved
+// a message on that side (nobody can write a side that isn't theirs).
+func sideIsMine(r *agentsv1.Request, p agentsv1.RequestParty, side agentsv1.Side, me string, owners map[string]string) bool {
+	if p.Owner != me {
+		return false
+	}
+	if owner, ok := owners[p.Session]; ok {
+		return owner == me
+	}
+	return slices.ContainsFunc(r.Status.Messages, func(m agentsv1.RequestMessage) bool {
+		return m.Side == side && m.ApprovedBy == me
+	})
+}
+
+func requestView(r *agentsv1.Request, me string, drafts []pendingDraft, owners map[string]string) RequestView {
 	v := RequestView{
 		Name: r.Name, Title: r.Spec.Title,
 		Kind: string(r.Spec.Kind), State: string(r.Status.State), Resolution: r.Status.Resolution,
@@ -182,17 +221,18 @@ func requestView(r *agentsv1.Request, me string, drafts []pendingDraft) RequestV
 		Messages: r.Status.Messages,
 		Updated:  r.CreationTimestamp.Time,
 	}
-	switch me {
-	case r.Spec.From.Owner:
+	fromMine := sideIsMine(r, r.Spec.From, agentsv1.SideFrom, me, owners)
+	toMine := sideIsMine(r, r.Spec.To, agentsv1.SideTo, me, owners)
+	switch {
+	case fromMine:
 		v.MySide = string(agentsv1.SideFrom)
-	case r.Spec.To.Owner:
+	case toMine:
 		v.MySide = string(agentsv1.SideTo)
 	}
 	// One person may run both sessions; a draft by either of theirs is
 	// theirs to answer.
 	mine := func(session string) bool {
-		return (me == r.Spec.From.Owner && session == r.Spec.From.Session) ||
-			(me == r.Spec.To.Owner && session == r.Spec.To.Session)
+		return (fromMine && session == r.Spec.From.Session) || (toMine && session == r.Spec.To.Session)
 	}
 	if n := len(r.Status.Messages); n > 0 && r.Status.Messages[n-1].At.After(v.Updated) {
 		v.Updated = r.Status.Messages[n-1].At.Time

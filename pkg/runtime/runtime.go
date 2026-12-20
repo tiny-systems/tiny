@@ -27,7 +27,10 @@ deletes and writes the status of her own helpers and requests only; a
 helper she starts is hers, runs in the greenhouse's default runtime
 class, confined, as the default user, and reaches MCP servers only at
 hosts already on the allow-list. On someone else's helper she may only
-add to its inbox while it is open for collaboration. Nobody, the owner
+add one message to the end of its inbox while it is open for
+collaboration. A request she makes names each helper's real owner and
+keeps its sides; on its thread she adds one message at a time, on her own
+side, and the request moves only as that message moves it. Nobody, the owner
 included, can change a helper's owner once it has one.
 
 # Owner
