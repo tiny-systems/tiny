@@ -107,7 +107,7 @@ func (s *Store) finishMemberKey(ctx context.Context, sa *corev1.ServiceAccount, 
 // go, and with the account every token it was given stops working at once.
 // Her helpers stay, owned by her.
 func (s *Store) RemoveMember(ctx context.Context, name string) error {
-	if err := roles.ValidMemberName(name); err != nil {
+	if err := roles.ValidExistingMemberName(name); err != nil {
 		return err
 	}
 	ns, c := s.Kube.Namespace, s.Kube.Client

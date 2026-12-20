@@ -217,3 +217,20 @@ func TestMemberHelpersCarryHerName(t *testing.T) {
 		}
 	}
 }
+
+// TestMemberHelperNamesStayPlain: what follows her name is a plain name,
+// never another member's prefix nor one ending in -agent.
+func TestMemberHelperNamesStayPlain(t *testing.T) {
+	for _, bad := range []string{"m-ann--x", "m-y--m-ann--x", "x--y", "x-agent", "m-y--x-agent", "m-y--"} {
+		if _, _, err := helperName(bad, memberY, true); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if name, _, err := helperName("x-agents", memberY, true); err != nil || name != "m-y--x-agents" {
+		t.Errorf("x-agents: %q, %v", name, err)
+	}
+	// The owner names helpers as she likes; the greenhouse keeps m-…-- off.
+	if name, _, err := helperName("x--y", "system:admin", false); err != nil || name != "x--y" {
+		t.Errorf("owner's x--y: %q, %v", name, err)
+	}
+}

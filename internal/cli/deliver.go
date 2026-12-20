@@ -54,7 +54,10 @@ func newDeliverCmd() *cobra.Command {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			defer cancel()
 
-			name := args[0]
+			name, err := deliverTarget(ctx, store, args[0], ensure)
+			if err != nil {
+				return err
+			}
 			// Credentials ride as the session's labeled secret — mounted as
 			// a refreshing FILE at /tiny-env (env vars freeze at container
 			// start; files keep syncing across re-deliveries).
@@ -96,6 +99,17 @@ func newDeliverCmd() *cobra.Command {
 	cmd.Flags().StringVar(&origin, "origin", "", "where this work came from (e.g. github:owner/repo#3) — carried on the session so a blocked one can be reported back there")
 	cmd.Flags().StringArrayVar(&envs, "env", nil, "KEY=VALUE delivered as a refreshing file /tiny-env/KEY (repeatable)")
 	return cmd
+}
+
+// deliverTarget is the helper a delivery goes to. With --ensure it is the
+// one Create would make under that name (a member's carries her name
+// first), so the lookup and the create name the same helper; without it,
+// the name as given (a member may deliver to someone else's open helper).
+func deliverTarget(ctx context.Context, store *sessions.Store, name string, ensure bool) (string, error) {
+	if !ensure {
+		return name, nil
+	}
+	return store.HelperName(ctx, name)
 }
 
 // ensureSession makes sure the target exists; a created one boots idle and

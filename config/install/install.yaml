@@ -1008,8 +1008,8 @@ spec:
           c.?securityContext.?procMount.orValue('Default') == 'Default' &&
           !c.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
           !c.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) != 0) &&
-          !has(c.lifecycle) && !c.?livenessProbe.?exec.hasValue() &&
-          !c.?readinessProbe.?exec.hasValue() && !c.?startupProbe.?exec.hasValue())
+          !has(c.lifecycle) && !has(c.livenessProbe) &&
+          !has(c.readinessProbe) && !has(c.startupProbe))
       message: "only the owner can start helpers with that"
     - expression: >-
         !variables.newPods ||
@@ -1194,6 +1194,14 @@ spec:
         (variables.member.matches('^[a-z][a-z0-9]*(-[a-z0-9]+)*$') &&
          variables.name.startsWith('m-' + variables.member + '--'))
       message: "a helper you start is named after you"
+    # After her name, a plain name: no second prefix (m-y--m-ann--x reads
+    # as ann's), and no trailing -agent, which would make its pods'
+    # names hold -agent- twice.
+    - expression: >-
+        variables.member == '' || !variables.name.startsWith('m-' + variables.member + '--') ||
+        (!variables.name.substring(size('m-' + variables.member + '--')).contains('--') &&
+         !variables.name.endsWith('-agent'))
+      message: "a helper's name after yours is letters, digits and single dashes, not ending in -agent"
     - expression: >-
         variables.member != '' || !(variables.name.startsWith('m-') && variables.name.contains('--'))
       message: "that name is kept for a member's helpers"

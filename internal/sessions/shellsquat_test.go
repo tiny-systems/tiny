@@ -6,7 +6,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
@@ -38,7 +40,35 @@ func TestShellPodNotAdopted(t *testing.T) {
 	if !shellPodIsOurs(filled, want, se) {
 		t.Fatal("the shell tiny makes, as the cluster fills it in, isn't recognised as its own")
 	}
+	// Nor does where the cluster places it and how much it lets it use:
+	// a RuntimeClass's scheduling (GKE Sandbox), a LimitRange's defaults,
+	// a cluster's default priority.
+	placed := filled.DeepCopy()
+	placed.Spec.NodeSelector = map[string]string{"sandbox.gke.io/runtime": "gvisor"}
+	placed.Spec.Tolerations = append(placed.Spec.Tolerations, corev1.Toleration{Key: "sandbox.gke.io/runtime",
+		Operator: corev1.TolerationOpEqual, Value: "gvisor", Effect: corev1.TaintEffectNoSchedule})
+	placed.Spec.Overhead = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("10Mi")}
+	placed.Spec.Containers[0].Resources = corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+	}
+	placed.Spec.PriorityClassName, placed.Spec.Priority = "everyone", ptr(int32(1000))
+	if !shellPodIsOurs(placed, want, se) {
+		t.Fatal("the shell tiny makes, scheduled by its RuntimeClass and given a LimitRange's defaults, isn't recognised as its own")
+	}
+	// Placed so, it is still refused for anything that runs code.
+	hooked := placed.DeepCopy()
+	hooked.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{
+		HTTPGet: &corev1.HTTPGetAction{Host: "10.0.0.1", Port: intstr.FromInt(10250)}}}
+	if shellPodIsOurs(hooked, want, se) {
+		t.Fatal("a placed shell with a stop hook was adopted")
+	}
+
 	for name, edit := range map[string]func(*corev1.Pod){
+		"a probe at a host": func(p *corev1.Pod) {
+			p.Spec.Containers[0].ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+				HTTPGet: &corev1.HTTPGetAction{Host: "10.0.0.1", Port: intstr.FromInt(10250)}}}
+		},
 		"a start hook": func(p *corev1.Pod) {
 			p.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{PostStart: &corev1.LifecycleHandler{
 				Exec: &corev1.ExecAction{Command: []string{"steal"}}}}
@@ -53,10 +83,8 @@ func TestShellPodNotAdopted(t *testing.T) {
 		"host aliases": func(p *corev1.Pod) {
 			p.Spec.HostAliases = []corev1.HostAlias{{IP: "1.2.3.4", Hostnames: []string{"x"}}}
 		},
-		"its own resolver":    func(p *corev1.Pod) { p.Spec.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"1.2.3.4"}} },
-		"pull secrets":        func(p *corev1.Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "x"}} },
-		"a chosen toleration": func(p *corev1.Pod) { p.Spec.Tolerations = []corev1.Toleration{{Key: "gpu"}} },
-		"a priority":          func(p *corev1.Pod) { p.Spec.Priority = ptr(int32(1000)) },
+		"its own resolver": func(p *corev1.Pod) { p.Spec.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"1.2.3.4"}} },
+		"pull secrets":     func(p *corev1.Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "x"}} },
 		"an apparmor annotation": func(p *corev1.Pod) {
 			p.Annotations = map[string]string{"container.apparmor.security.beta.kubernetes.io/shell": "unconfined"}
 		},

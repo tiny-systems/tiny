@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -181,21 +180,24 @@ func shellPodIsOurs(got, want *corev1.Pod, se *agentsv1.Session) bool {
 		equality.Semantic.DeepEqual(normalShellSpec(got.Spec), normalShellSpec(want.Spec))
 }
 
-// defaultTolerations are the two the API server gives every pod.
-var defaultTolerations = map[string]bool{"node.kubernetes.io/not-ready": true, "node.kubernetes.io/unreachable": true}
-
 // normalShellSpec sets aside what the cluster fills into a pod tiny didn't
-// write: the API server's defaults, the scheduler's node, the runtime
-// class's overhead, a priority of none, the default tolerations.
+// write: the API server's defaults, and what only says where and when the
+// pod runs and how much it may use. Placement -- the node, the selector
+// and tolerations a RuntimeClass schedules with (GKE Sandbox's gvisor
+// does), affinity, spread, priority -- and the resources a LimitRange
+// gives a container that names none. None of it runs anything or reaches
+// anything, and a pod under this shell's name can only be made by whoever
+// may start its helper (tiny-member-workload's prefix rule). What runs
+// code or changes reach -- image, command, hooks, probes, volumes, the
+// account, security context, host namespaces, shared processes, DNS --
+// is still compared whole.
 func normalShellSpec(in corev1.PodSpec) corev1.PodSpec {
 	sp := *in.DeepCopy()
 	sp.NodeName, sp.Overhead = "", nil
-	if sp.Priority != nil && *sp.Priority <= 0 {
-		sp.Priority, sp.PriorityClassName = nil, ""
-	}
-	if sp.PreemptionPolicy != nil && *sp.PreemptionPolicy == corev1.PreemptLowerPriority {
-		sp.PreemptionPolicy = nil
-	}
+	sp.NodeSelector, sp.Tolerations, sp.Affinity = nil, nil, nil
+	sp.TopologySpreadConstraints, sp.SchedulingGates = nil, nil
+	sp.Priority, sp.PriorityClassName, sp.PreemptionPolicy = nil, "", nil
+	sp.Resources = nil
 	if sp.SchedulerName == corev1.DefaultSchedulerName {
 		sp.SchedulerName = ""
 	}
@@ -214,9 +216,6 @@ func normalShellSpec(in corev1.PodSpec) corev1.PodSpec {
 	if sp.DeprecatedServiceAccount == defaultServiceAccount {
 		sp.DeprecatedServiceAccount = ""
 	}
-	sp.Tolerations = slices.DeleteFunc(sp.Tolerations, func(t corev1.Toleration) bool {
-		return defaultTolerations[t.Key] && t.Effect == corev1.TaintEffectNoExecute
-	})
 	for i := range sp.Containers {
 		c := &sp.Containers[i]
 		if c.TerminationMessagePath == corev1.TerminationMessagePathDefault {
@@ -228,6 +227,9 @@ func normalShellSpec(in corev1.PodSpec) corev1.PodSpec {
 		// Which pull policy a tag gets is the API server's guess, and
 		// changes nothing about what runs.
 		c.ImagePullPolicy = ""
+		// tiny sets no resources on the shell: what is there is a
+		// LimitRange's default, a bound, not a behaviour.
+		c.Resources, c.ResizePolicy = corev1.ResourceRequirements{}, nil
 	}
 	return sp
 }

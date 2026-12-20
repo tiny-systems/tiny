@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -423,6 +424,16 @@ var memberWorkloadRows = []struct {
 		s.Name = "m-ann--x"
 		return r.c.Create(ctx, s, client.DryRunAll)
 	}, "a helper you start is named after you"},
+	{"start a helper whose name ends in -agent", func(ctx context.Context, r *memberRig) error {
+		s := r.newHelper("x", nil)
+		s.Name = r.p("x-agent")
+		return r.c.Create(ctx, s, client.DryRunAll)
+	}, "not ending in -agent"},
+	{"start a helper under her name and another member's", func(ctx context.Context, r *memberRig) error {
+		s := r.newHelper("x", nil)
+		s.Name = r.p("m-ann--x")
+		return r.c.Create(ctx, s, client.DryRunAll)
+	}, "not ending in -agent"},
 	{"the owner starts a helper under her name", func(ctx context.Context, r *memberRig) error {
 		return r.admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p("z")},
 			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.adminName}}, client.DryRunAll)
@@ -447,6 +458,19 @@ var memberWorkloadRows = []struct {
 	{"run something as her helper is checked", createX(func(d *appsv1.Deployment) {
 		agentContainer(d).LivenessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
 			Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "steal"}}}}
+	}), startsWith},
+	// A probe's host is called by the kubelet, from the node: none at all.
+	{"have the node call a host for her helper", createX(func(d *appsv1.Deployment) {
+		agentContainer(d).ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{Host: "169.254.169.254", Path: "/computeMetadata/v1/", Port: intstr.FromInt(80)}}}
+	}), startsWith},
+	{"have the node knock on a host for her helper", createX(func(d *appsv1.Deployment) {
+		agentContainer(d).StartupProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+			TCPSocket: &corev1.TCPSocketAction{Host: "10.0.0.1", Port: intstr.FromInt(10250)}}}
+	}), startsWith},
+	{"have the node call a host for her shell", createShellX(func(p *corev1.Pod) {
+		p.Spec.Containers[0].LivenessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{Host: "10.0.0.1", Port: intstr.FromInt(10250)}}}
 	}), startsWith},
 	// Things that are no helper's.
 	{"create a Pod", func(ctx context.Context, r *memberRig) error {

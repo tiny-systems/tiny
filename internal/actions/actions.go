@@ -103,6 +103,12 @@ func createSession(ctx context.Context, c client.Client, q *agentsv1.Question, p
 	if q.Spec.Session.Name != "" {
 		s.Labels = map[string]string{"tinysystems.io/parent": q.Spec.Session.Name}
 	}
+	// A name whose parts are already there (an older helper's left-over
+	// workspace, the owner's own, or something put there ahead) is
+	// refused before anything is made under it.
+	if err := workload.NameTaken(ctx, c, s.Namespace, s.Name); err != nil {
+		return "", err
+	}
 	if err := c.Create(ctx, s); err != nil {
 		return "", fmt.Errorf("create session: %w", err)
 	}

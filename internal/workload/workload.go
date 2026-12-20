@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +27,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -197,6 +199,33 @@ func EnsureNew(ctx context.Context, c client.Client, s *agentsv1.Session, strict
 	return ensure(ctx, c, s, strict, true)
 }
 
+// ErrNameTaken is a name asked for a new helper whose Deployment or
+// workspace is already there: whoever's they are, a new helper of that
+// name would find them and refuse, or take them away.
+var ErrNameTaken = errors.New("is already in use here: pick another name, or retry once an earlier helper of that name is gone")
+
+// NameTaken refuses, before a Session of that name is made, a name whose
+// <name>-agent or <name>-workspace already exists. A generated name
+// (empty here) can't be checked ahead and isn't.
+func NameTaken(ctx context.Context, c client.Client, namespace, name string) error {
+	if name == "" {
+		return nil
+	}
+	for _, o := range []client.Object{
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name + "-agent"}},
+		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name + "-workspace"}},
+	} {
+		err := c.Get(ctx, client.ObjectKeyFromObject(o), o)
+		switch {
+		case err == nil:
+			return fmt.Errorf("%s: %s %s %w", name, kindOf(o), o.GetName(), ErrNameTaken)
+		case !apierrors.IsNotFound(err):
+			return err
+		}
+	}
+	return nil
+}
+
 // ErrNotThisHelpers is a workspace or Deployment under a helper's name
 // that the helper didn't make.
 var ErrNotThisHelpers = errors.New("isn't this helper's: retry in a moment or pick another name")
@@ -213,7 +242,7 @@ func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict, f
 		// never adopted, and on a fresh Session nothing is.
 		if owner := metav1.GetControllerOf(dep); fresh || owner == nil || owner.UID != s.UID {
 			if fresh {
-				removeSquatter(ctx, c, dep)
+				removeSquatter(ctx, c, s, dep)
 			}
 			return fmt.Errorf("%s %w", DeploymentName(s), ErrNotThisHelpers)
 		}
@@ -264,30 +293,74 @@ func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict, f
 	if err := controllerutil.SetControllerReference(s, dep, c.Scheme()); err != nil {
 		return err
 	}
-	if err := createOrRefuse(ctx, c, dep, fresh); err != nil {
+	if err := createOrRefuse(ctx, c, s, dep, fresh); err != nil {
 		return fmt.Errorf("create deployment: %w", err)
 	}
 	return nil
 }
 
 // removeSquatter deletes what a just-made Session found under its name,
-// exactly that object (its uid), so nothing foreign outlives the refusal.
+// exactly that object (its uid), so nothing foreign outlives the refusal
+// -- but only a provable squatter: one made as part of a helper of this
+// name (provableSquatter). Anything else under the name (the owner's own
+// older Deployment or workspace, say) is left alone and only refused.
 // Best effort: the refusal stands either way.
-func removeSquatter(ctx context.Context, c client.Client, o client.Object) {
+func removeSquatter(ctx context.Context, c client.Client, s *agentsv1.Session, o client.Object) {
+	if !provableSquatter(o, s) {
+		log.Printf("tiny: %s %s/%s is under new helper %s's name but isn't a helper's part: left alone",
+			kindOf(o), o.GetNamespace(), o.GetName(), s.Name)
+		return
+	}
 	uid := o.GetUID()
-	_ = c.Delete(ctx, o, client.Preconditions{UID: &uid})
+	if err := c.Delete(ctx, o, client.Preconditions{UID: &uid}); err != nil {
+		return
+	}
+	owner := metav1.GetControllerOf(o)
+	log.Printf("tiny: removed %s %s/%s (uid %s, made for Session %s uid %s) found under new helper %s's name",
+		kindOf(o), o.GetNamespace(), o.GetName(), uid, owner.Name, owner.UID, s.Name)
+}
+
+// provableSquatter: o is controlled by a Session of this helper's name
+// (so it was made as a part of one, by the greenhouse's rules only
+// by whoever may start that helper), and, for a Deployment, its pods
+// carry tiny's labels for that helper. A claim with no such owner -- a
+// disk someone made or kept by hand -- is never one.
+func provableSquatter(o client.Object, s *agentsv1.Session) bool {
+	owner := metav1.GetControllerOf(o)
+	if owner == nil || owner.Kind != "Session" || owner.Name != s.Name {
+		return false
+	}
+	if gv, err := schema.ParseGroupVersion(owner.APIVersion); err != nil || gv.Group != agentsv1.GroupVersion.Group {
+		return false
+	}
+	if dep, ok := o.(*appsv1.Deployment); ok {
+		l := dep.Spec.Template.Labels
+		return l[SessionLabel] == s.Name && l[appLabel] == sessionApp
+	}
+	return true
+}
+
+func kindOf(o client.Object) string {
+	switch o.(type) {
+	case *appsv1.Deployment:
+		return "Deployment"
+	case *corev1.PersistentVolumeClaim:
+		return "PersistentVolumeClaim"
+	default:
+		return fmt.Sprintf("%T", o)
+	}
 }
 
 // createOrRefuse creates o; when something took its name in the meantime
 // (on a just-made Session, nothing may have), that is removed and refused.
-func createOrRefuse(ctx context.Context, c client.Client, o client.Object, fresh bool) error {
+func createOrRefuse(ctx context.Context, c client.Client, s *agentsv1.Session, o client.Object, fresh bool) error {
 	err := c.Create(ctx, o)
 	if !apierrors.IsAlreadyExists(err) || !fresh {
 		return err
 	}
 	found, ok := o.DeepCopyObject().(client.Object)
 	if ok && c.Get(ctx, client.ObjectKeyFromObject(o), found) == nil {
-		removeSquatter(ctx, c, found)
+		removeSquatter(ctx, c, s, found)
 	}
 	return fmt.Errorf("%s %w", o.GetName(), ErrNotThisHelpers)
 }
@@ -297,7 +370,7 @@ func ensureWorkspace(ctx context.Context, c client.Client, s *agentsv1.Session, 
 	err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: workspaceName(s)}, pvc)
 	if err == nil {
 		if fresh {
-			removeSquatter(ctx, c, pvc)
+			removeSquatter(ctx, c, s, pvc)
 			return fmt.Errorf("%s %w", workspaceName(s), ErrNotThisHelpers)
 		}
 		// Found is not the same as ours. A claim mid-deletion, or one still
@@ -335,7 +408,7 @@ func ensureWorkspace(ctx context.Context, c client.Client, s *agentsv1.Session, 
 	if err := controllerutil.SetControllerReference(s, pvc, c.Scheme()); err != nil {
 		return err
 	}
-	return createOrRefuse(ctx, c, pvc, fresh)
+	return createOrRefuse(ctx, c, s, pvc, fresh)
 }
 
 func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agentsv1.Session, strict bool) (corev1.PodSpec, map[string]string, error) {

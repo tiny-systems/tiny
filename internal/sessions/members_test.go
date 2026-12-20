@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -100,6 +101,40 @@ func TestRemoveMemberNoOne(t *testing.T) {
 	err := s.RemoveMember(t.Context(), "nobody")
 	if err == nil || err.Error() != "no one named nobody here" {
 		t.Fatalf("RemoveMember of no one = %v", err)
+	}
+}
+
+// TestRemoveMemberGivenUnderTheOldRule: a key given under the looser name
+// rule of an earlier release is still taken back; names that were never
+// a member's are still refused.
+func TestRemoveMemberGivenUnderTheOldRule(t *testing.T) {
+	s := memberStore(t)
+	c := s.Kube.Client
+	for _, legacy := range []string{"ann--b", "ann-", "x-agent-y"} {
+		meta := metav1.ObjectMeta{Namespace: "bp", Name: roles.MemberPrefix + legacy}
+		if err := c.Create(t.Context(), &corev1.ServiceAccount{ObjectMeta: meta}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Create(t.Context(), &rbacv1.RoleBinding{ObjectMeta: meta,
+			RoleRef: rbacv1.RoleRef{Name: roles.MemberRole}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddMember(t.Context(), legacy); err == nil {
+			t.Errorf("AddMember(%q) accepted", legacy)
+		}
+		if err := s.RemoveMember(t.Context(), legacy); err != nil {
+			t.Fatalf("RemoveMember(%q) = %v", legacy, err)
+		}
+		for _, o := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.RoleBinding{}} {
+			if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: meta.Name}, o); !apierrors.IsNotFound(err) {
+				t.Errorf("%q: %T after RemoveMember: %v", legacy, o, err)
+			}
+		}
+	}
+	for _, bad := range []string{"Ann", "a_b", "-a", strings.Repeat("a", 31)} {
+		if err := s.RemoveMember(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "lowercase") {
+			t.Errorf("RemoveMember(%q) = %v, want the name rule", bad, err)
+		}
 	}
 }
 

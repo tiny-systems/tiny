@@ -13,6 +13,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -218,6 +219,7 @@ func TestEnsureNewAdoptsNothing(t *testing.T) {
 	}
 	se := testSession("uid-new")
 	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "s1-agent", Namespace: "ns"}}
+	dep.Spec.Template.Labels = map[string]string{SessionLabel: "s1", appLabel: sessionApp}
 	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "s1-workspace", Namespace: "ns"}}
 	for _, o := range []metav1.Object{dep, claim} {
 		if err := controllerutil.SetControllerReference(se, o, scheme); err != nil {
@@ -238,5 +240,100 @@ func TestEnsureNewAdoptsNothing(t *testing.T) {
 				t.Errorf("%s: still there after the refusal", name)
 			}
 		}
+	}
+}
+
+// TestEnsureNewLeavesTheOwnersOwnAlone: what a just-made Session finds
+// under its name is removed only when it is provably a helper's part made
+// ahead (controlled by a Session of this name, a Deployment with tiny's
+// labels). The owner's own disk or Deployment of that name, with no such
+// owner, is refused and kept.
+func TestEnsureNewLeavesTheOwnersOwnAlone(t *testing.T) {
+	scheme := workspaceScheme(t)
+	if err := appsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	se := testSession("uid-new")
+	tinyLabels := map[string]string{SessionLabel: "s1", appLabel: sessionApp}
+	sessionRef := func(name string) []metav1.OwnerReference {
+		return []metav1.OwnerReference{{APIVersion: agentsv1.GroupVersion.String(), Kind: "Session",
+			Name: name, UID: "made-up", Controller: ptr(true)}}
+	}
+	legacyClaim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "s1-workspace", Namespace: "ns"}}
+	legacyDep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "s1-agent", Namespace: "ns"}}
+	legacyDep.Spec.Template.Labels = tinyLabels
+	otherRefClaim := legacyClaim.DeepCopy()
+	otherRefClaim.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet",
+		Name: "s1", UID: "db", Controller: ptr(true)}}
+	otherSessionClaim := legacyClaim.DeepCopy()
+	otherSessionClaim.OwnerReferences = sessionRef("s2")
+	unlabelledDep := legacyDep.DeepCopy()
+	unlabelledDep.OwnerReferences = sessionRef("s1")
+	unlabelledDep.Spec.Template.Labels = map[string]string{"app": "mine"}
+	foreignGroupDep := legacyDep.DeepCopy()
+	foreignGroupDep.OwnerReferences = sessionRef("s1")
+	foreignGroupDep.OwnerReferences[0].APIVersion = "example.com/v1"
+	for name, o := range map[string]client.Object{
+		"the owner's own workspace":               legacyClaim,
+		"a workspace a StatefulSet keeps":         otherRefClaim,
+		"a workspace of another helper":           otherSessionClaim,
+		"the owner's own Deployment":              legacyDep,
+		"a Deployment without tiny's labels":      unlabelledDep,
+		"a Deployment of another group's Session": foreignGroupDep,
+	} {
+		c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(o.DeepCopyObject().(client.Object)).Build()
+		if err := EnsureNew(t.Context(), c, se, false); err == nil || !errors.Is(err, ErrNotThisHelpers) {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(o), o.DeepCopyObject().(client.Object)); err != nil {
+			t.Errorf("%s: taken away: %v", name, err)
+		}
+	}
+
+	// One made ahead for this helper (a Session of its name, any uid) goes.
+	for name, o := range map[string]client.Object{
+		"a workspace made ahead": func() client.Object {
+			p := legacyClaim.DeepCopy()
+			p.OwnerReferences = sessionRef("s1")
+			return p
+		}(),
+		"a Deployment made ahead": func() client.Object {
+			d := legacyDep.DeepCopy()
+			d.OwnerReferences = sessionRef("s1")
+			return d
+		}(),
+	} {
+		c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(o).Build()
+		if err := EnsureNew(t.Context(), c, se, false); err == nil || !errors.Is(err, ErrNotThisHelpers) {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(o), o.DeepCopyObject().(client.Object)); !apierrors.IsNotFound(err) {
+			t.Errorf("%s: still there: %v", name, err)
+		}
+	}
+}
+
+// TestNameTaken: a name whose Deployment or workspace is already there
+// is refused before a Session is made under it.
+func TestNameTaken(t *testing.T) {
+	scheme := workspaceScheme(t)
+	if err := appsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	for name, objs := range map[string][]client.Object{
+		"a workspace":  {&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "s1-workspace", Namespace: "ns"}}},
+		"a Deployment": {&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "s1-agent", Namespace: "ns"}}},
+	} {
+		c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+		if err := NameTaken(t.Context(), c, "ns", "s1"); !errors.Is(err, ErrNameTaken) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	c := clientfake.NewClientBuilder().WithScheme(scheme).Build()
+	if err := NameTaken(t.Context(), c, "ns", "s1"); err != nil {
+		t.Errorf("free name: %v", err)
+	}
+	if err := NameTaken(t.Context(), c, "ns", ""); err != nil {
+		t.Errorf("generated name: %v", err)
 	}
 }

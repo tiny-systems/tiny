@@ -681,7 +681,11 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	if se.Spec.Owner == "" {
 		se.Spec.Owner = s.defaultOwner(ctx)
 	}
-	se.Name, se.GenerateName = helperName(o.Name, me, member)
+	name, generate, err := s.newHelperName(ctx, o.Name, me, member)
+	if err != nil {
+		return nil, err
+	}
+	se.Name, se.GenerateName = name, generate
 	if o.EnvSecret != "" {
 		se.Annotations["tinysystems.io/env-secret"] = o.EnvSecret
 	}
@@ -730,23 +734,54 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	return se, nil
 }
 
+// HelperName is what a helper asked for as asked is called for whoever
+// this store acts as: a member's carry her name first (see helperName),
+// anyone else's are named as asked. Callers that look a helper up before
+// creating it (tiny deliver --ensure) use it so both name the same one.
+func (s *Store) HelperName(ctx context.Context, asked string) (string, error) {
+	me, member := s.callerIsMember(ctx)
+	if !member {
+		return asked, nil
+	}
+	name, _, err := helperName(asked, me, true)
+	if err == nil && name == "" {
+		err = errors.New("name the helper")
+	}
+	return name, err
+}
+
+// newHelperName is helperName for a helper about to be made here, refused
+// when its Deployment or workspace is already there (workload.NameTaken).
+func (s *Store) newHelperName(ctx context.Context, asked, me string, member bool) (name, generate string, err error) {
+	if name, generate, err = helperName(asked, me, member); err != nil {
+		return "", "", err
+	}
+	return name, generate, workload.NameTaken(ctx, s.Kube.Client, s.Kube.Namespace, name)
+}
+
 // helperName is what a new helper is called: the name asked for, or one
 // the API server makes up. A member's helpers carry her name first: the
-// greenhouse lets her start no others (tiny-member-names).
-func helperName(asked, me string, member bool) (name, generate string) {
-	prefix := "s-"
-	if member {
-		who, _ := roles.MemberName(me)
-		prefix = roles.HelperPrefix(who)
+// greenhouse lets her start no others (tiny-member-names). What follows
+// her name is a plain name: never a second prefix (m-y--m-ann--x reads as
+// ann's), nor one ending in -agent (its pods' names would hold -agent-
+// twice).
+func helperName(asked, me string, member bool) (name, generate string, err error) {
+	if !member {
+		if asked == "" {
+			return "", "s-", nil
+		}
+		return asked, "", nil
 	}
-	switch {
-	case asked == "":
-		return "", prefix
-	case member && !strings.HasPrefix(asked, prefix):
-		return prefix + asked, ""
-	default:
-		return asked, ""
+	who, _ := roles.MemberName(me)
+	prefix := roles.HelperPrefix(who)
+	if asked == "" {
+		return "", prefix, nil
 	}
+	rest := strings.TrimPrefix(asked, prefix)
+	if rest == "" || strings.Contains(rest, "--") || strings.HasSuffix(rest, "-agent") {
+		return "", "", fmt.Errorf("%q: a helper's name is letters, digits and single dashes, not ending in -agent", asked)
+	}
+	return prefix + rest, "", nil
 }
 
 // Delete removes a session; its pod and workspace cascade away.

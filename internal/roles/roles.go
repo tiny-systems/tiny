@@ -73,6 +73,19 @@ func ValidMemberName(name string) error {
 	return nil
 }
 
+var anyMemberName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`)
+
+// ValidExistingMemberName refuses only what was never a member's name, by
+// the looser rule keys were once given under (double and trailing dashes,
+// the word agent). It is for taking a key back, never for giving one: a
+// key given under an older release must stay revocable.
+func ValidExistingMemberName(name string) error {
+	if !anyMemberName.MatchString(name) {
+		return errors.New("a person's name here is lowercase letters, digits and dashes, at most 30")
+	}
+	return nil
+}
+
 // HelperPrefix starts the name of every helper a member starts: the
 // greenhouse lets her start, and work on, helpers named so and no others,
 // and lets nobody else start one.
