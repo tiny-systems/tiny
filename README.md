@@ -355,6 +355,7 @@ transcript resumes.
 | `tiny shell <session>` | shell on a session's workspace — finished sessions too |
 | `tiny collab open <session> --about "…"` / `tiny collab close <session>` | let other people's helpers send this session requests, or stop |
 | `tiny requests` / `tiny request <name>` | requests with other people's sessions, and the thread of one |
+| `tiny member add <name>` / `tiny member rm <name>` | give a person a member's key (a kubeconfig file, `./<name>.kubeconfig` or `-o <file>`): she works with her own helpers, cards and requests, but can't change greenhouse settings, read stored keys or hand out keys, with this app or kubectl; `rm` takes it back at once and her helpers stay hers |
 | `tiny questions` | every decision waiting on a human; `--json` for event sources, `--all` to include idle nudges |
 | `tiny playbook run review-panel owner/repo#212` | several assistants review a PR on their own; the votes decide by quorum (`tiny playbook status` to follow) |
 | `tiny gateway on` | keep the Claude credential in the egress proxy; agent pods hold a placeholder (`tiny federation` stores none, for API billing). A Gemini API key is kept there without asking whenever the allow-list is on |
@@ -404,8 +405,8 @@ they say they can do), `request_open`, `request_reply`, `request_read` and
 
 On the card, **Edit…** sends your own words in place of a draft, with the
 suggested draft's intent (and link). A session's owner is whoever created it;
-sessions a service account creates (the in-cluster runner) start unowned, and
-the first person to open one claims it.
+sessions a service account creates (the in-cluster runner) belong to the
+greenhouse's owner, the person who ran `tiny init`.
 
 In this version everyone with access to the greenhouse is trusted. "Closed"
 does only two things: it keeps a session out of other owners'

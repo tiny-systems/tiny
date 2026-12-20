@@ -7,6 +7,12 @@
 #                   sleep: it may scale its own Deployment to zero, and
 #                   an admission policy refuses any other number or
 #                   Deployment.
+#   tiny-member   — what a member's key may do (tiny member add <name>):
+#                   work with helpers, cards, requests and channels, and
+#                   read the rest of the namespace. No Secrets, no
+#                   settings, no fence, no RBAC, nothing outside the
+#                   namespace. Admission policies narrow it to her own
+#                   helpers.
 #
 # Sessions are Deployments Kubernetes itself keeps alive; whoever creates
 # a session (your CLI, a runner job) materialises its workload with their
@@ -60,6 +66,64 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: tiny-session
+---
+# A member's key: work objects and reads only. Bound per person by
+# tiny member add (RoleBinding tiny-member-<name> to ServiceAccount
+# tiny-member-<name>). Greenhouse settings (the tiny-settings ConfigMap,
+# the egress proxy's allow-list), Secrets, NetworkPolicies, RBAC and the
+# runtime are not here on purpose: a member can read ConfigMaps but write
+# none. Ephemeral containers, Jobs, StatefulSets, DaemonSets and CronJobs
+# are left out too.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tiny-member
+rules:
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["sessions"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["sessions/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["questions"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["questions/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["requests"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["requests/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["agents.tinysystems.io"]
+    resources: ["channels"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/attach", "pods/portforward"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: [""]
+    resources: ["configmaps", "services", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
 ---
 # The scale right above, narrowed to what idle sleep needs: a session pod
 # may only scale the Deployment that owns it, and only to zero. Waking is

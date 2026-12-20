@@ -16,6 +16,14 @@ cluster-admin or close to it. The policy needs Kubernetes 1.30 or newer. Inside 
 ServiceAccount, the tiny-settings ConfigMap, the egress NetworkPolicy and
 whatever add-ons the switchboard already has on.
 
+# Members
+
+The manifest also holds the tiny-member Role: what a member's key
+(Store.AddMember, tiny member add) may do. It covers helpers, cards,
+requests and channels, plus reads in the namespace. It grants no Secrets,
+no writes to settings or the fence, no RBAC, and nothing outside the
+namespace.
+
 # Owner
 
 The identity Init runs as is recorded as the greenhouse's owner in
