@@ -39,12 +39,21 @@ type ListOutput struct {
 }
 
 func (s *Server) sessionList(ctx context.Context, _ *mcp.CallToolRequest, _ ListInput) (*mcp.CallToolResult, ListOutput, error) {
+	me, err := s.self(ctx)
+	if err != nil {
+		return nil, ListOutput{}, err
+	}
 	list := &agentsv1.SessionList{}
 	if err := s.Client.List(ctx, list, client.InNamespace(s.Namespace)); err != nil {
 		return nil, ListOutput{}, fmt.Errorf("list sessions: %w", err)
 	}
 	out := ListOutput{Sessions: make([]SessionInfo, 0, len(list.Items))}
 	for _, it := range list.Items {
+		// Only this helper's own person's helpers: others' are theirs
+		// (collab_sessions lists those open to requests).
+		if it.Spec.Owner != me.Spec.Owner {
+			continue
+		}
 		info := SessionInfo{
 			Name:     it.Name,
 			Phase:    string(it.Status.Phase),

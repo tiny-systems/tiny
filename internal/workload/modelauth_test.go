@@ -8,6 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 	"github.com/tiny-systems/tiny/internal/settings"
 )
 
@@ -17,6 +18,12 @@ func buildWith(t *testing.T, agent string, data map[string]string) (corev1.PodSp
 	t.Helper()
 	s := testSession("u1")
 	s.Spec.Agent = agent
+	return buildFor(t, s, data)
+}
+
+// buildFor builds s's pod the way buildWith does.
+func buildFor(t *testing.T, s *agentsv1.Session, data map[string]string) (corev1.PodSpec, error) {
+	t.Helper()
 	proxy := corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: egressService},
 		Spec:       corev1.ServiceSpec{ClusterIP: "10.96.0.77"},

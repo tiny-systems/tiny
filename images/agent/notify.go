@@ -728,8 +728,8 @@ func toDeliver(inbox []inboxMessage, delivered map[string]bool, idle bool) []inb
 	return out
 }
 
-// deliverInbox fetches this session's spec.inbox from the API (raw HTTPS,
-// serviceaccount token — no client-go in this tiny binary), types every
+// deliverInbox fetches this session's spec.inbox from the API (through the
+// sidecar's relay — no client-go in this tiny binary), types every
 // undelivered message into the agent's prompt, and records delivered ids on
 // the workspace so a replacement pod replays only what never landed.
 func deliverInbox() {
@@ -896,8 +896,9 @@ func readDelivered() map[string]bool {
 	return delivered
 }
 
-// kubeAPI is raw HTTPS to the API server with the pod's service-account
-// token: no client-go in this tiny binary.
+// kubeAPI is raw HTTP to the API server, through the sidecar's relay (no
+// token) or, in a pod template from before the relay, over HTTPS with the
+// pod's service-account token: no client-go in this tiny binary.
 type kubeAPI struct {
 	base, ns, session, token string
 	c                        *http.Client
@@ -907,6 +908,20 @@ func newKubeAPI() (*kubeAPI, bool) {
 	name := os.Getenv("TINY_SESSION_NAME")
 	if name == "" {
 		return nil, false
+	}
+	// A helper's token is in its sidecar only: calls go through the
+	// sidecar's relay, on the API's own paths, with no token at all.
+	if relay := os.Getenv("TINY_KUBE_RELAY"); relay != "" {
+		ns := os.Getenv("TINY_NAMESPACE")
+		if ns == "" {
+			return nil, false
+		}
+		return &kubeAPI{
+			base:    strings.TrimSuffix(relay, "/"),
+			ns:      ns,
+			session: name,
+			c:       &http.Client{Timeout: 10 * time.Second},
+		}, true
 	}
 	nsRaw, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
 	if err != nil {
@@ -1049,7 +1064,9 @@ func (a *kubeAPI) do(method, url, contentType string, body []byte) (*http.Respon
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.token)
+	if a.token != "" {
+		req.Header.Set("Authorization", "Bearer "+a.token)
+	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

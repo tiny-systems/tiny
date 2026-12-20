@@ -943,6 +943,9 @@ func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) 
 			workload.RefreshImages(workload.ResolveImages(ctx, s.Kube.Client, s.Kube.Namespace), &dep.Spec.Template.Spec)
 			// And onto the garden's internet route as it is now.
 			workload.RefreshEgress(route, s.Kube.Namespace, &dep.Spec.Template.Spec)
+			// A helper made before the token moved to its sidecar gets
+			// there now, not by a restart of a live helper at update.
+			workload.NarrowToken(&dep.Spec.Template.Spec)
 		}
 		return s.Kube.Client.Update(ctx, dep)
 	})
@@ -1258,6 +1261,8 @@ func (s *Store) refreshEgress(ctx context.Context) error {
 			if !workload.RefreshEgress(route, s.Kube.Namespace, &dep.Spec.Template.Spec) {
 				return nil
 			}
+			// Its pod is replaced anyway: with the API token in its sidecar.
+			workload.NarrowToken(&dep.Spec.Template.Spec)
 			return s.Kube.Client.Update(ctx, dep)
 		})
 		if err != nil {

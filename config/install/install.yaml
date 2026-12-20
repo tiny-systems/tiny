@@ -6,7 +6,12 @@
 #                   voice; never the hands. One exception, for idle
 #                   sleep: it may scale its own Deployment to zero, and
 #                   an admission policy refuses any other number or
-#                   Deployment.
+#                   Deployment. Its token is mounted in a helper's
+#                   tiny-mcp sidecar only, never in the agent container:
+#                   RBAC can't filter reads by owner, so the sidecar
+#                   relays the agent's few calls and answers for the
+#                   helper's own owner only. Its cards go to that owner
+#                   (tiny-session-question).
 #   tiny-member   — what a member's key may do (tiny member add <name>):
 #                   work with helpers, cards, requests and channels, and
 #                   read the rest of the namespace. No Secrets, no
@@ -217,6 +222,57 @@ metadata:
   name: tiny-session-own-status
 spec:
   policyName: tiny-session-own-status
+  validationActions: ["Deny"]
+---
+# A helper's cards go to its own owner. Every card a helper's pod makes
+# names that helper as its session and, when the helper has an owner, is
+# addressed to that owner alone, so nobody else can answer it and a
+# helper can't put a card in front of another person. Evaluated once per
+# Session: the one whose pod the caller is decides.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-session-question
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: agents.tinysystems.io/v1alpha1
+    kind: Session
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["questions"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: tiny-session-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:') &&
+        request.userInfo.username.endsWith(':tiny-session')
+  validations:
+    # Pods are <session>-agent-<replicaset hash>-<suffix>.
+    - expression: >-
+        'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+        (!request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(p,
+            p.startsWith(params.metadata.name + '-agent-') &&
+            p.substring(size(params.metadata.name) + 7).matches('^[a-z0-9]+-[a-z0-9]+$')) ||
+          (object.spec.?session.?name.orValue('') == params.metadata.name &&
+           (params.spec.?owner.orValue('') == '' ||
+            object.spec.?for.orValue([]) == [params.spec.owner])))
+      message: "a helper's cards go to its own owner"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-session-question
+spec:
+  policyName: tiny-session-question
+  paramRef:
+    selector: {}
+    # Allow: with no Session at all there is no helper whose pod could
+    # ask; Deny would refuse every card, people's included (params are
+    # looked up before the identity is matched).
+    parameterNotFoundAction: Allow
   validationActions: ["Deny"]
 ---
 # What makes the pod-name check above sound: a Session's pod is
@@ -687,9 +743,13 @@ spec:
 # class after the owner changed the default stays hers to work on. The
 # same goes for the pods her helpers run (Deployments, shell pods). A
 # token projected into them must be for signing in to the model
-# (federationAudience, never empty). The service account token the
-# cluster would mount is off: tiny-member-workload requires
-# automountServiceAccountToken false.
+# (federationAudience, never empty), with one exception: a helper's
+# Deployment may give tiny's own API token (the volume tiny-api-token) to
+# its tiny-mcp sidecar, and only to it, run exactly as tiny runs it (the
+# sidecar's image, args and env, this helper's name, no other mount, no
+# shared processes). Shell pods and the agent container get none. The
+# service account token the cluster would mount is off:
+# tiny-member-workload requires automountServiceAccountToken false.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -730,6 +790,14 @@ spec:
       expression: >-
         variables.deployment && request.operation == 'UPDATE' &&
         object.spec.template == oldObject.spec.template
+    # The helper a Deployment <helper>-agent runs.
+    - name: helper
+      expression: >-
+        variables.deployment && request.name.endsWith('-agent') ?
+          request.name.substring(0, size(request.name) - 6) : ''
+    - name: sidecarImage
+      expression: >-
+        params.?data.?sidecarImage.orValue('')
   validations:
     - expression: >-
         !variables.session ||
@@ -750,7 +818,41 @@ spec:
           v.projected.?sources.orValue([]).all(s, !has(s.serviceAccountToken) ||
             (s.serviceAccountToken.?audience.orValue('') != '' &&
              s.serviceAccountToken.?audience.orValue('') ==
-               params.?data.?federationAudience.orValue('https://api.anthropic.com'))))
+               params.?data.?federationAudience.orValue('https://api.anthropic.com')) ||
+            (variables.helper != '' && v.name == 'tiny-api-token' &&
+             s.serviceAccountToken.?audience.orValue('') == '')))
+      message: "only the owner can start helpers with that"
+    # tiny's API token reaches the tiny-mcp sidecar only, run as tiny runs
+    # it (workload.NarrowToken): no init container or other container
+    # mounts it, nothing else is mounted next to it, no process of the
+    # pod can look into the sidecar's, and the sidecar can't be pointed at
+    # another program, server or helper.
+    - expression: >-
+        variables.session || variables.samePods ||
+        !variables.pod.?volumes.orValue([]).exists(v, v.name == 'tiny-api-token') ||
+        (!variables.pod.?shareProcessNamespace.orValue(false) &&
+         variables.pod.?initContainers.orValue([]).all(c,
+           !c.?volumeMounts.orValue([]).exists(m, m.name == 'tiny-api-token')) &&
+         variables.pod.?containers.orValue([]).all(c,
+           !c.?volumeMounts.orValue([]).exists(m, m.name == 'tiny-api-token') ||
+           (c.name == 'tiny-mcp' &&
+            (c.?image.orValue('').startsWith('ghcr.io/tiny-systems/controller:') ||
+             c.?image.orValue('').startsWith('ghcr.io/tiny-systems/controller@') ||
+             (variables.sidecarImage != '' && c.?image.orValue('') == variables.sidecarImage)) &&
+            !has(c.command) && c.?args.orValue([]) == ['serve', '--addr=127.0.0.1:8080'] &&
+            size(c.?envFrom.orValue([])) == 0 &&
+            c.?env.orValue([]).all(e,
+              (e.name == 'TINY_SESSION_NAME' && !has(e.valueFrom) &&
+               e.?value.orValue('') == variables.helper) ||
+              (e.name == 'POD_NAME' && !has(e.value) &&
+               e.?valueFrom.?fieldRef.?fieldPath.orValue('') == 'metadata.name') ||
+              (e.name == 'POD_NAMESPACE' && !has(e.value) &&
+               e.?valueFrom.?fieldRef.?fieldPath.orValue('') == 'metadata.namespace')) &&
+            c.volumeMounts.all(m, m.name == 'tiny-api-token' &&
+              m.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount' &&
+              m.?readOnly.orValue(false) && m.?subPath.orValue('') == '' &&
+              m.?subPathExpr.orValue('') == '') &&
+            size(c.?volumeDevices.orValue([])) == 0)))
       message: "only the owner can start helpers with that"
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -930,6 +1032,11 @@ spec:
         ((variables.deployment || variables.claim || (variables.pod && request.operation == 'CREATE')) ?
           variables.helper : variables.podHelper).startsWith(variables.prefix)
       message: "this is someone else's helper"
+    # The sidecar holds the helper's API token: no shell or program of
+    # hers runs in it, her own helper's included.
+    - expression: >-
+        !(variables.sub in ['exec', 'attach']) || object.?container.orValue('') != 'tiny-mcp'
+      message: "only the owner can open that"
     # A pod she takes away goes in the default grace at most.
     - expression: >-
         request.operation != 'DELETE' || request.?options.?gracePeriodSeconds.orValue(0) <= 30

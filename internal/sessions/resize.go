@@ -50,6 +50,8 @@ func (s *Store) Resize(ctx context.Context, name, cpu, memory string) error {
 				cs[i].Resources = workload.AgentResources(want)
 			}
 		}
+		// The pod is replaced anyway: with the API token in its sidecar.
+		workload.NarrowToken(&dep.Spec.Template.Spec)
 		return s.Kube.Client.Update(ctx, dep)
 	})
 }
@@ -111,6 +113,8 @@ func (s *Store) Restart(ctx context.Context, name string) error {
 			dep.Spec.Template.Annotations = map[string]string{}
 		}
 		dep.Spec.Template.Annotations[RestartedAtAnnotation] = time.Now().UTC().Format(time.RFC3339)
+		// Its new pod comes with the API token in its sidecar only.
+		workload.NarrowToken(&dep.Spec.Template.Spec)
 		return s.Kube.Client.Update(ctx, dep)
 	}); err != nil {
 		return err

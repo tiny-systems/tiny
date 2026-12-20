@@ -66,12 +66,15 @@ func (s *Server) sessionSend(ctx context.Context, _ *mcp.CallToolRequest, in Sen
 	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: to}, peer); err != nil {
 		return nil, SendOutput{}, fmt.Errorf("no session named %q here; session_list shows who there is", to)
 	}
-	if peer.Status.Asleep {
-		return nil, SendOutput{}, fmt.Errorf("%s is asleep and only the operator can wake it; ask them with ask_human if you need it", to)
-	}
 	mine, err := s.self(ctx)
 	if err != nil {
 		return nil, SendOutput{}, err
+	}
+	if peer.Spec.Owner != mine.Spec.Owner {
+		return nil, SendOutput{}, fmt.Errorf("%s belongs to someone else; use request_open to ask it", to)
+	}
+	if peer.Status.Asleep {
+		return nil, SendOutput{}, fmt.Errorf("%s is asleep and only the operator can wake it; ask them with ask_human if you need it", to)
 	}
 	if isSeat(mine) && to != mine.Labels[playbook.RunLeadLabel] {
 		return nil, SendOutput{}, fmt.Errorf("seats can only message their run's lead (%s)", mine.Labels[playbook.RunLeadLabel])
@@ -186,11 +189,18 @@ func (s *Server) awaitReply(ctx context.Context, _ *mcp.CallToolRequest, in Repl
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
+	mine, err := s.self(ctx)
+	if err != nil {
+		return nil, ReplyOutput{}, err
+	}
 	deadline := time.Now().Add(replyWait)
 	for {
 		peer := &agentsv1.Session{}
 		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: from}, peer); err != nil {
 			return nil, ReplyOutput{}, fmt.Errorf("session %s is gone", from)
+		}
+		if peer.Spec.Owner != mine.Spec.Owner {
+			return nil, ReplyOutput{}, fmt.Errorf("%s belongs to someone else; a request's replies arrive in your inbox", from)
 		}
 		for _, m := range peer.Status.Sent {
 			// The peer wrote this itself: check it, clean it and say whose
@@ -260,4 +270,15 @@ func stripControlKeepNewlines(s string) string {
 func SendForTest(ctx context.Context, s *Server, to, text string) (string, error) {
 	_, out, err := s.sessionSend(ctx, nil, SendInput{To: to, Text: text})
 	return out.ID, err
+}
+
+// CardForTest makes the card ask_human would, without waiting for its
+// answer, for tests outside this package that need the real path against
+// an API server. It returns the card's name.
+func CardForTest(ctx context.Context, s *Server, text string) (string, error) {
+	q, err := s.createQuestion(ctx, agentsv1.QuestionSpec{Text: text, Session: s.sessionFor(ctx), Reason: ReasonTool})
+	if err != nil {
+		return "", err
+	}
+	return q.Name, nil
 }

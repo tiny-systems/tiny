@@ -61,9 +61,8 @@ func TestMemberPodHoldsNoSecrets(t *testing.T) {
 	}
 
 	owner := build("system:admin")
-	if owner.AutomountServiceAccountToken != nil {
-		t.Errorf("owner's helper lost its token: %v", *owner.AutomountServiceAccountToken)
-	}
+	// The owner's helper keeps a token, in its sidecar only.
+	checkNarrowed(t, "owner", owner)
 	hasEnv := false
 	for _, e := range owner.Containers[0].EnvFrom {
 		if e.SecretRef != nil && e.SecretRef.Name == AgentEnvSecret {

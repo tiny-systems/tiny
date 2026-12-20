@@ -537,8 +537,9 @@ func TestMemberKeyFile(t *testing.T) {
 	r := newMemberRig(t)
 	r.seedHelpers(t)
 	r.seedWorkloads(t)
+	r.seedHerPod(t)
 	ctx := context.Background()
-	for _, row := range append(memberKeyRows, memberWorkloadRows...) {
+	for _, row := range append(append(memberKeyRows, memberWorkloadRows...), memberTokenRows...) {
 		t.Run(row.name, func(t *testing.T) {
 			eventually(t, func() error { return row.do(ctx, r) }, row.want)
 		})

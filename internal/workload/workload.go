@@ -591,7 +591,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 				VolumeMounts: agentMounts(workspace, tinyHome, envSecret),
 			},
 			{
-				Name:            "tiny-mcp",
+				Name:            sidecarContainer,
 				Image:           images.Sidecar,
 				ImagePullPolicy: PullPolicyFor(images.Sidecar),
 				Args:            []string{"serve", "--addr=127.0.0.1:8080"},
@@ -602,7 +602,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 						FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
 					}},
 					{Name: "POD_NAMESPACE", ValueFrom: &corev1.EnvVarSource{
-						FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"},
+						FieldRef: &corev1.ObjectFieldSelector{FieldPath: fieldNamespace},
 					}},
 				},
 			},
@@ -620,9 +620,6 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 	if member {
 		podSpec.Containers[0].EnvFrom = nil
 		dropRepoKeys(&podSpec)
-		// Nor a token the cluster takes: the greenhouse refuses a member's
-		// pods that mount the service account's (tiny-member-workload).
-		podSpec.AutomountServiceAccountToken = ptr(false)
 	}
 	if command {
 		// The command is untrusted and runs unattended: it gets no deploy
@@ -632,6 +629,9 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 		podSpec.Containers = podSpec.Containers[:1]
 		dropRepoKeys(&podSpec)
 	}
+	// The API token goes to the sidecar alone, whoever's helper it is: a
+	// token in the agent container could read every helper's Session.
+	NarrowToken(&podSpec)
 	if err := sessionModelAuth(&podSpec, s, command, cfg, cfgErr, proxyIP); err != nil && strict {
 		return corev1.PodSpec{}, nil, err
 	}
@@ -1017,7 +1017,7 @@ func modelAuth(pod *corev1.PodSpec, cfg settings.Settings, proxyIP string) error
 					// token with this audience, so it opens nothing here.
 					Audience:          f.Audience,
 					ExpirationSeconds: ptr(int64(federationTokenTTL)),
-					Path:              "token",
+					Path:              tokenFile,
 				}}},
 			}},
 		})

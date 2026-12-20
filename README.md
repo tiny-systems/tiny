@@ -160,9 +160,9 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
   `spec.mcpServers`; the session notes in its `tinysystems.io/mcp-inherited`
   annotation which servers it took from where.
 
-  Every session in the namespace can read these values, because session
-  pods are allowed to read Sessions and pods. Keep tokens and passwords
-  out of URLs and arguments. With the egress allow-list on, address an
+  Every session of the same owner can read these values, and so can anyone
+  with a key to the greenhouse. Keep tokens and passwords out of URLs and
+  arguments. With the egress allow-list on, address an
   HTTP server inside the cluster as `<service>.<namespace>.svc`. A bare
   service name like `http://director:8080` is sent through the proxy, and
   the proxy refuses it unless the name is on the allow-list.
@@ -408,12 +408,16 @@ suggested draft's intent (and link). A session's owner is whoever created it;
 sessions a service account creates (the in-cluster runner) belong to the
 greenhouse's owner, the person who ran `tiny init`.
 
-In this version everyone with access to the greenhouse is trusted. "Closed"
-does only two things: it keeps a session out of other owners'
-`collab_sessions` and stops new requests from being addressed to it. It
-hides nothing else: the app lists every session on the greenhouse,
-`session_list` shows every session to every helper, and anyone with the
-greenhouse credential and kubectl can see it all.
+"Closed" does two things: it keeps a session out of other owners'
+`collab_sessions` and stops new requests from being addressed to it. A
+helper keeps to its own owner either way: `session_list` and `await_reply`
+show it only helpers of the same owner, `session_send` reaches only those
+(another person's helper is asked through `request_open`), and every card
+it makes is for its owner alone. Its agent holds no key to the cluster;
+the tiny-mcp sidecar holds the helper's and relays its few calls. A helper
+made before this release narrows the next time it wakes, resumes or
+restarts. People are another matter: the app lists every session on the
+greenhouse, and anyone with a key to it and kubectl can read them all.
 
 Requests need the new Session and Request CRDs: on a greenhouse set up before
 this release, run `tiny init` (needs cluster-admin) first. Until then sessions

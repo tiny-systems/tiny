@@ -98,7 +98,7 @@ func (s *Server) MCP() *mcp.Server {
 	}, s.await)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "session_list",
-		Description: "List the coding-agent sessions running in this cluster: name, phase, pod.",
+		Description: "List the coding-agent sessions of your person in this cluster: name, phase, pod. Other people's sessions open for requests are in collab_sessions.",
 	}, s.sessionList)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "set_title",
@@ -124,8 +124,8 @@ func (s *Server) MCP() *mcp.Server {
 	}, s.sessionCreate)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "session_send",
-		Description: "Send a message to another session in this cluster: another coding agent (Claude Code, Codex or " +
-			"Gemini CLI), not the human. Use it to ask a peer for a review, a second opinion or a piece of work, or to " +
+		Description: "Send a message to another session of your person in this cluster: another coding agent (Claude Code, Codex or " +
+			"Gemini CLI), not the human; another person's session is asked with request_open instead. Use it to ask a peer for a review, a second opinion or a piece of work, or to " +
 			"answer a message a peer sent you (pass its id as inReplyTo). It returns at once with a message id; call " +
 			"await_reply to wait for the answer. Write it self-contained: the peer can't see your conversation. " +
 			"At most 12 messages an hour.",
@@ -207,6 +207,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/mcp", withCallerIP(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.MCP() }, nil)))
 	mux.Handle("/attention", withCallerIP(http.HandlerFunc(s.handleAttention)))
 	mux.Handle("/answer", withCallerIP(http.HandlerFunc(s.handleAnswer)))
+	// tiny-notify's calls to the API server, for this helper only.
+	mux.Handle(relayPrefix+"/", withCallerIP(s.relay()))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	return mux
 }
@@ -246,6 +248,11 @@ func (s *Server) ask(ctx context.Context, _ *mcp.CallToolRequest, in AskInput) (
 func (s *Server) await(ctx context.Context, _ *mcp.CallToolRequest, in AwaitInput) (*mcp.CallToolResult, AskOutput, error) {
 	if in.QuestionID == "" {
 		return nil, AskOutput{}, fmt.Errorf("questionId is required")
+	}
+	q := &tinyv1.Question{}
+	me := s.sessionFor(ctx).Name
+	if err := s.Client.Get(ctx, s.key(in.QuestionID), q); err != nil || q.Spec.Session.Name != me {
+		return nil, AskOutput{}, fmt.Errorf("question %s isn't one of this session's", in.QuestionID)
 	}
 	return s.waitFor(ctx, in.QuestionID)
 }
@@ -506,6 +513,13 @@ func (s *Server) createQuestion(ctx context.Context, spec tinyv1.QuestionSpec) (
 	if spec.Session.Name != "" {
 		q.Labels = map[string]string{SessionLabel: spec.Session.Name}
 	}
+	// A helper's cards go to its own owner, and only they can answer
+	// (tiny-session-question holds a helper's token to it).
+	if len(spec.For) == 0 && spec.Session.Name != "" && spec.Session.Name == s.sessionFor(ctx).Name {
+		if me, err := s.self(ctx); err == nil && me.Spec.Owner != "" {
+			q.Spec.For = []string{me.Spec.Owner}
+		}
+	}
 	if err := s.Client.Create(ctx, q); err != nil {
 		return nil, fmt.Errorf("create question: %w", err)
 	}
@@ -589,7 +603,7 @@ func (s *Server) sessionFor(ctx context.Context) tinyv1.SessionRef {
 	// Sidecar mode: the pod says who it is through the downward API —
 	// unforgeable, no lookup. Central mode falls back to caller IP.
 	if name := os.Getenv("TINY_SESSION_NAME"); name != "" {
-		return tinyv1.SessionRef{Name: name, Kind: "Session", Pod: os.Getenv("POD_NAME")}
+		return tinyv1.SessionRef{Name: name, Kind: kindSession, Pod: os.Getenv("POD_NAME")}
 	}
 	ip, _ := ctx.Value(callerIPKey).(string)
 	return s.sessionForIP(ctx, ip)
@@ -611,7 +625,7 @@ func (s *Server) sessionForIP(ctx context.Context, ip string) tinyv1.SessionRef 
 		ref := tinyv1.SessionRef{Pod: p.Name, Kind: "Pod", Name: p.Name}
 		if v := p.Labels[SessionLabel]; v != "" {
 			ref.Name = v
-			ref.Kind = "Session"
+			ref.Kind = kindSession
 		}
 		return ref
 	}
@@ -625,6 +639,9 @@ func remoteIP(r *http.Request) string {
 	}
 	return host
 }
+
+// kindSession is a SessionRef to a Session (not a bare pod).
+const kindSession = "Session"
 
 // keyQuestionID names the question an /attention post created.
 const keyQuestionID = "questionId"

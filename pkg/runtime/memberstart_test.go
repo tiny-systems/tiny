@@ -675,6 +675,9 @@ func TestMemberStartsAHelper(t *testing.T) {
 		startsWith)
 	// The shapes the refused rows start from are let in.
 	works(t, "a helper-shaped Deployment", func() error { return createX(nil)(ctx, r) })
+	works(t, "a helper whose sidecar alone holds the API token", narrowX(nil).bind(ctx, r))
+	r.seedHerPod(t)
+	admitted(t, "exec into her helper's agent", connectTo(ctx, r.cs, r.helperPodName(), "exec", "agent"))
 	works(t, "a helper-shaped shell pod", func() error { return createShellX(nil)(ctx, r) })
 	works(t, "waking the owner's open helper through its scale", scaleTo("open-agent", 1).bind(ctx, r))
 	works(t, "a helper's workspace", func() error {
