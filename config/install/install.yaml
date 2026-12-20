@@ -1025,6 +1025,14 @@ spec:
          !variables.spec.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
          !variables.meta.?annotations.orValue({}).exists(k, k.contains('apparmor') || k.contains('seccomp')))
       message: "only the owner can start helpers with that"
+    # CPU, memory, scratch disk and huge pages only: no device a node
+    # offers as an extended resource (a GPU and its driver).
+    - expression: >-
+        !variables.newPods ||
+        ([variables.spec.?resources.orValue({})] + variables.containers.map(c, c.?resources.orValue({}))).all(r,
+          (r.?requests.orValue({}).all(k, k in ['cpu', 'memory', 'ephemeral-storage'] || k.startsWith('hugepages-')) &&
+           r.?limits.orValue({}).all(k, k in ['cpu', 'memory', 'ephemeral-storage'] || k.startsWith('hugepages-'))))
+      message: "only the owner can start helpers with that"
     # Placement is the owner's: no chosen node, pool or priority (a pod
     # may only carry a class the cluster gives every pod, of no priority),
     # and a pod that goes when asked (the default 30 s grace at most). A

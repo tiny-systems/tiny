@@ -459,6 +459,13 @@ var memberWorkloadRows = []struct {
 		agentContainer(d).LivenessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
 			Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "steal"}}}}
 	}), startsWith},
+	{"give her helper a GPU", createX(func(d *appsv1.Deployment) {
+		agentContainer(d).Resources.Limits = corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}
+	}), startsWith},
+	{"give her shell a device", createShellX(func(p *corev1.Pod) {
+		fpga := corev1.ResourceList{"example.com/fpga": resource.MustParse("1")}
+		p.Spec.Containers[0].Resources.Requests, p.Spec.Containers[0].Resources.Limits = fpga, fpga
+	}), startsWith},
 	// A probe's host is called by the kubelet, from the node: none at all.
 	{"have the node call a host for her helper", createX(func(d *appsv1.Deployment) {
 		agentContainer(d).ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{

@@ -21,6 +21,7 @@ import (
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 	"github.com/tiny-systems/tiny/internal/settings"
+	"github.com/tiny-systems/tiny/internal/workload"
 	"github.com/tiny-systems/tiny/pkg/session"
 )
 
@@ -120,6 +121,48 @@ func TestCreateRefusesExistingSession(t *testing.T) {
 	err = c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "s1"}, got)
 	if err != nil || got.Spec.Task != "someone else's task" {
 		t.Fatalf("foreign session changed: %v %+v", err, got.Spec)
+	}
+}
+
+// TestCreateOnExistingNameWithItsWorkload: a Session that already has its
+// Deployment and workspace still answers AlreadyExists, unchanged, so a
+// caller goes on to Ensure; nothing of it is touched.
+func TestCreateOnExistingNameWithItsWorkload(t *testing.T) {
+	c := fakeClient(t)
+	ctx := t.Context()
+	if err := session.Create(ctx, c, newSession()); err != nil {
+		t.Fatal(err)
+	}
+	if d, p := countWorkload(t, c); d != 1 || p != 1 {
+		t.Fatalf("first create: %d deployments, %d PVCs", d, p)
+	}
+	err := session.Create(ctx, c, newSession())
+	if !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("Create on existing name with its workload = %v, want AlreadyExists", err)
+	}
+	if d, p := countWorkload(t, c); d != 1 || p != 1 {
+		t.Fatalf("workload changed: %d deployments, %d PVCs", d, p)
+	}
+	if err := session.Ensure(ctx, c, newSession()); err != nil {
+		t.Fatalf("Ensure after AlreadyExists: %v", err)
+	}
+}
+
+// TestCreateOnNameWithLeftoverParts: no Session, but its workspace is
+// there: refused before a Session is made.
+func TestCreateOnNameWithLeftoverParts(t *testing.T) {
+	c := fakeClient(t)
+	ctx := t.Context()
+	leftover := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "s1-workspace"}}
+	if err := c.Create(ctx, leftover); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Create(ctx, c, newSession()); !errors.Is(err, workload.ErrNameTaken) {
+		t.Fatalf("Create over a leftover workspace = %v, want ErrNameTaken", err)
+	}
+	err := c.Get(ctx, types.NamespacedName{Namespace: "ns", Name: "s1"}, &agentsv1.Session{})
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("a Session was made: %v", err)
 	}
 }
 

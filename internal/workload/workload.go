@@ -206,10 +206,19 @@ var ErrNameTaken = errors.New("is already in use here: pick another name, or ret
 
 // NameTaken refuses, before a Session of that name is made, a name whose
 // <name>-agent or <name>-workspace already exists. A generated name
-// (empty here) can't be checked ahead and isn't.
+// (empty here) can't be checked ahead and isn't. When a Session of that
+// name already exists it says nothing: the create that follows gets the
+// API's AlreadyExists, as callers have always been told.
 func NameTaken(ctx context.Context, c client.Client, namespace, name string) error {
 	if name == "" {
 		return nil
+	}
+	err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agentsv1.Session{})
+	switch {
+	case err == nil:
+		return nil
+	case !apierrors.IsNotFound(err):
+		return err
 	}
 	for _, o := range []client.Object{
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name + "-agent"}},
