@@ -462,6 +462,14 @@ spec:
           object.spec.?unconfined.orValue(false) == oldObject.spec.?unconfined.orValue(false)) &&
          object.spec.?user == oldObject.spec.?user)
       message: "only the owner can change this"
+    # Where helpers run (a node pool, a tainted node) is the owner's to say.
+    - expression: >-
+        !variables.session || request.operation == 'DELETE' ||
+        (request.operation == 'CREATE' ?
+          (size(object.spec.?nodeSelector.orValue({})) == 0 && size(object.spec.?tolerations.orValue([])) == 0) :
+          (object.spec.?nodeSelector == oldObject.spec.?nodeSelector &&
+           object.spec.?tolerations == oldObject.spec.?tolerations))
+      message: "only the owner can change this"
     - expression: >-
         !variables.session || request.operation != 'UPDATE' ||
         variables.mine || variables.collabInbox
@@ -676,7 +684,10 @@ spec:
 ---
 # A member's helper runs in the greenhouse's sandbox: the runtime class
 # the owner set in tiny-settings (runtimeClass). A helper that kept its
-# class after the owner changed the default stays hers to work on.
+# class after the owner changed the default stays hers to work on. The
+# same goes for the pods her helpers run (Deployments, shell pods), and
+# the only token they may have minted is the one for signing in to the
+# model (federationAudience), never one the cluster takes.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -692,16 +703,52 @@ spec:
         apiVersions: ["*"]
         resources: ["sessions"]
         operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        resources: ["deployments"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["pods"]
+        operations: ["CREATE"]
   matchConditions:
     - name: tiny-member-identity
       expression: >-
         request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: session
+      expression: "request.resource.resource == 'sessions'"
+    - name: deployment
+      expression: "request.resource.resource == 'deployments'"
+    - name: pod
+      expression: "variables.deployment ? object.spec.template.spec : object.spec"
+    # A Deployment update that leaves its pods as they were (sleep, wake,
+    # delivering to an open helper) brings nothing new.
+    - name: samePods
+      expression: >-
+        variables.deployment && request.operation == 'UPDATE' &&
+        object.spec.template == oldObject.spec.template
   validations:
     - expression: >-
+        !variables.session ||
         object.spec.?runtimeClassName.orValue('') == params.?data.?runtimeClass.orValue('') ||
         (request.operation == 'UPDATE' &&
           object.spec.?runtimeClassName.orValue('') == oldObject.spec.?runtimeClassName.orValue(''))
       message: "only the owner can change this"
+    - expression: >-
+        variables.session || variables.samePods ||
+        variables.pod.?runtimeClassName.orValue('') == params.?data.?runtimeClass.orValue('') ||
+        (variables.deployment && request.operation == 'UPDATE' &&
+          variables.pod.?runtimeClassName.orValue('') ==
+            oldObject.spec.template.spec.?runtimeClassName.orValue(''))
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        variables.session || variables.samePods ||
+        variables.pod.?volumes.orValue([]).all(v, !has(v.projected) ||
+          v.projected.?sources.orValue([]).all(s, !has(s.serviceAccountToken) ||
+            s.serviceAccountToken.?audience.orValue('') ==
+              params.?data.?federationAudience.orValue('https://api.anthropic.com')))
+      message: "only the owner can start helpers with that"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -757,5 +804,301 @@ spec:
   policyName: tiny-member-mcp
   paramRef:
     name: tiny-egress-allow
+    parameterNotFoundAction: Allow
+  validationActions: ["Deny"]
+---
+# What a member's key may run. Her Role lets her make Deployments, pods
+# and workspaces so her helpers can start; this keeps that to the shape
+# tiny gives a helper (internal/workload buildPodSpec, the shell pod in
+# internal/sessions/shell.go) and to things that are part of one: a
+# Deployment <helper>-agent, its pods <helper>-agent-<hash>-<id>, a shell
+# pod <helper>-shell and a workspace <helper>-workspace, each owned by
+# the Session <helper>. Their pods carry no Secret (no stored key, no
+# deploy key, no token the cluster takes), run as the helper's own
+# service account, unprivileged and on no chosen node, labelled as a
+# helper so the egress fence holds them. A Deployment update that leaves
+# its pods as they were (sleep, wake) is not a new shape. Whose helper
+# it is, tiny-member-own says; the sandbox, tiny-member-sandbox.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-workload
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        resources: ["deployments"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        resources: ["deployments/scale"]
+        operations: ["UPDATE"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["pods"]
+        operations: ["CREATE", "DELETE"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+        operations: ["CONNECT"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["persistentvolumeclaims"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: sub
+      expression: "request.?subResource.orValue('')"
+    - name: deployment
+      expression: "request.resource.resource == 'deployments' && variables.sub == ''"
+    - name: scale
+      expression: "request.resource.resource == 'deployments' && variables.sub == 'scale'"
+    - name: pod
+      expression: "request.resource.resource == 'pods' && variables.sub == ''"
+    - name: claim
+      expression: "request.resource.resource == 'persistentvolumeclaims'"
+    - name: agentPod
+      expression: "request.name.matches('^[a-z0-9.-]+-agent-[a-z0-9]+-[a-z0-9]+$')"
+    # The helper an object is part of, by its name.
+    - name: helper
+      expression: >-
+        (variables.deployment || variables.scale) && request.name.endsWith('-agent') ?
+          request.name.substring(0, size(request.name) - 6) :
+        variables.pod && request.name.endsWith('-shell') ?
+          request.name.substring(0, size(request.name) - 6) :
+        variables.claim && request.name.endsWith('-workspace') ?
+          request.name.substring(0, size(request.name) - 10) : ''
+    # An object written whole (not a delete, not a scale).
+    - name: written
+      expression: >-
+        (variables.deployment && request.operation != 'DELETE') ||
+        (variables.pod && request.operation == 'CREATE') || variables.claim
+    # Pods with a new shape: a new Deployment or pod, or a Deployment
+    # whose pod template changed.
+    - name: newPods
+      expression: >-
+        (variables.deployment && (request.operation == 'CREATE' ||
+          (request.operation == 'UPDATE' && object.spec.template != oldObject.spec.template))) ||
+        (variables.pod && request.operation == 'CREATE')
+    - name: spec
+      expression: "variables.deployment ? object.spec.template.spec : object.spec"
+    - name: meta
+      expression: "variables.deployment ? object.spec.template.metadata : object.metadata"
+    - name: containers
+      expression: "variables.spec.?containers.orValue([]) + variables.spec.?initContainers.orValue([])"
+  validations:
+    - expression: >-
+        (variables.deployment || variables.scale || variables.claim ||
+          (variables.pod && request.operation == 'CREATE')) ? variables.helper != '' :
+        (request.name.endsWith('-shell') || variables.agentPod)
+      message: "this isn't part of one of your helpers"
+    - expression: >-
+        !variables.written ||
+        object.metadata.?ownerReferences.orValue([]).exists(r, r.kind == 'Session' &&
+          r.apiVersion.startsWith('agents.tinysystems.io/') && r.name == variables.helper)
+      message: "this isn't part of one of your helpers"
+    # One pod per helper, and the labels that make it one: the fence and
+    # the namespace's Services pick pods by these.
+    - expression: >-
+        !variables.newPods ||
+        (variables.deployment ?
+          (object.spec.selector.?matchLabels.orValue({}) == {'tinysystems.io/session': variables.helper} &&
+           size(object.spec.selector.?matchExpressions.orValue([])) == 0 &&
+           variables.meta.?labels.orValue({}) ==
+             {'app': 'tiny-session', 'tinysystems.io/session': variables.helper}) :
+          variables.meta.?labels.orValue({}) ==
+            {'app': 'tiny-shell', 'tinysystems.io/session': variables.helper})
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        !(variables.deployment || variables.scale) || request.operation == 'DELETE' ||
+        object.spec.?replicas.orValue(variables.scale ? 0 : 1) <= 1
+      message: "only the owner can start helpers with that"
+    # The workspace is a fresh, empty disk, never a copy or a disk already
+    # there.
+    - expression: >-
+        !variables.claim ||
+        (!has(object.spec.dataSource) && !has(object.spec.dataSourceRef) &&
+         !has(object.spec.volumeName) && !has(object.spec.selector))
+      message: "only the owner can start helpers with that"
+    # The node's own network, processes and files.
+    - expression: >-
+        !variables.newPods ||
+        (!variables.spec.?hostNetwork.orValue(false) && !variables.spec.?hostPID.orValue(false) &&
+         !variables.spec.?hostIPC.orValue(false))
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        !variables.newPods ||
+        (variables.spec.?serviceAccountName.orValue('') in ['', 'default', 'tiny-session'] &&
+         variables.spec.?serviceAccount.orValue('') in ['', 'default', 'tiny-session'])
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        !variables.newPods ||
+        variables.spec.?volumes.orValue([]).all(v,
+          has(v.emptyDir) || has(v.configMap) || has(v.downwardAPI) ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.endsWith('-workspace')) ||
+          (has(v.projected) && v.projected.?sources.orValue([]).all(s, !has(s.secret))))
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        !variables.newPods ||
+        variables.containers.all(c,
+          !c.?envFrom.orValue([]).exists(e, has(e.secretRef)) &&
+          !c.?env.orValue([]).exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef)))
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        !variables.newPods ||
+        variables.containers.all(c,
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          !c.?securityContext.?privileged.orValue(false) &&
+          c.?securityContext.?capabilities.?drop.orValue([]).exists(d, d == 'ALL') &&
+          c.?securityContext.?capabilities.?add.orValue([]).all(a, a == 'CHOWN') &&
+          c.?securityContext.?seccompProfile.?type.orValue('') != 'Unconfined' &&
+          c.?securityContext.?appArmorProfile.?type.orValue('') != 'Unconfined' &&
+          !c.?securityContext.?seLinuxOptions.hasValue() &&
+          c.?securityContext.?procMount.orValue('Default') == 'Default' &&
+          !c.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
+          !c.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) != 0))
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        !variables.newPods ||
+        variables.spec.?containers.orValue([]).all(c, c.?securityContext.?runAsNonRoot.orValue(false))
+      message: "only the owner can start helpers with that"
+    - expression: >-
+        !variables.newPods ||
+        (variables.spec.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' &&
+         variables.spec.?securityContext.?appArmorProfile.?type.orValue('') != 'Unconfined' &&
+         !variables.spec.?securityContext.?seLinuxOptions.hasValue() &&
+         size(variables.spec.?securityContext.?sysctls.orValue([])) == 0 &&
+         !variables.spec.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
+         !variables.meta.?annotations.orValue({}).exists(k, k.contains('apparmor') || k.contains('seccomp')))
+      message: "only the owner can start helpers with that"
+    # Placement is the owner's: no chosen node, pool or priority. A pod
+    # keeps the two tolerations the API server gives every pod.
+    - expression: >-
+        !variables.newPods ||
+        (!has(variables.spec.nodeName) && !has(variables.spec.affinity) &&
+         size(variables.spec.?nodeSelector.orValue({})) == 0 &&
+         !variables.spec.?priorityClassName.orValue('').startsWith('system-') &&
+         variables.spec.?tolerations.orValue([]).all(t, variables.pod &&
+           t.?key.orValue('') in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] &&
+           t.?effect.orValue('') == 'NoExecute'))
+      message: "only the owner can start helpers with that"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-workload
+spec:
+  policyName: tiny-member-workload
+  validationActions: ["Deny"]
+---
+# Whose helper a Deployment, pod or workspace is part of: the Session it
+# is named after, evaluated once per Session (a pod <s>-agent-<hash>-<id>
+# is sound because tiny-session-name keeps "-agent-" out of names). A
+# member touches only her own: create, change, delete, scale, open a
+# shell or files in it. The one thing she may do to someone else's is
+# wake it to deliver a request while it is open for collaboration: one
+# replica, its pods exactly as they were.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-own
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: agents.tinysystems.io/v1alpha1
+    kind: Session
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        resources: ["deployments"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        resources: ["deployments/scale"]
+        operations: ["UPDATE"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["pods"]
+        operations: ["CREATE", "DELETE"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+        operations: ["CONNECT"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["persistentvolumeclaims"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: mine
+      expression: "params.spec.?owner.orValue('') == request.userInfo.username"
+    - name: sub
+      expression: "request.?subResource.orValue('')"
+    - name: agentPod
+      expression: >-
+        request.name.startsWith(params.metadata.name + '-agent-') &&
+        request.name.substring(size(params.metadata.name) + 7).matches('^[a-z0-9]+-[a-z0-9]+$')
+    - name: deployment
+      expression: "request.resource.resource == 'deployments' && variables.sub == ''"
+    - name: pod
+      expression: "request.resource.resource == 'pods' && variables.sub == ''"
+    - name: written
+      expression: >-
+        (variables.deployment && request.operation != 'DELETE') ||
+        (variables.pod && request.operation == 'CREATE') ||
+        request.resource.resource == 'persistentvolumeclaims'
+    - name: newPods
+      expression: >-
+        (variables.deployment && (request.operation == 'CREATE' ||
+          (request.operation == 'UPDATE' && object.spec.template != oldObject.spec.template))) ||
+        (variables.pod && request.operation == 'CREATE')
+    - name: spec
+      expression: "variables.deployment ? object.spec.template.spec : object.spec"
+  validations:
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        !(variables.agentPod || request.name == params.metadata.name + '-shell') || variables.mine
+      message: "this is someone else's helper"
+    - expression: >-
+        request.resource.resource != 'deployments' ||
+        request.name != params.metadata.name + '-agent' || variables.mine ||
+        (request.operation == 'UPDATE' && variables.sub == '' &&
+          params.spec.?collaboration.?open.orValue(false) &&
+          object.spec.template == oldObject.spec.template && object.spec.replicas == 1)
+      message: "this is someone else's helper"
+    - expression: >-
+        request.resource.resource != 'persistentvolumeclaims' ||
+        request.name != params.metadata.name + '-workspace' || variables.mine
+      message: "this is someone else's helper"
+    - expression: >-
+        !variables.newPods || variables.mine ||
+        variables.spec.?volumes.orValue([]).all(v, !has(v.persistentVolumeClaim) ||
+          v.persistentVolumeClaim.claimName != params.metadata.name + '-workspace')
+      message: "this is someone else's helper"
+    # Owned by this Session means this one, not an earlier one of the
+    # same name.
+    - expression: >-
+        !variables.written ||
+        object.metadata.?ownerReferences.orValue([]).all(r, r.kind != 'Session' ||
+          r.name != params.metadata.name || r.uid == params.metadata.uid)
+      message: "this isn't part of one of your helpers"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-own
+spec:
+  policyName: tiny-member-own
+  paramRef:
+    selector: {}
     parameterNotFoundAction: Allow
   validationActions: ["Deny"]

@@ -534,8 +534,9 @@ func works(t *testing.T, what string, do func() error) {
 func TestMemberKeyFile(t *testing.T) {
 	r := newMemberRig(t)
 	r.seedHelpers(t)
+	r.seedWorkloads(t)
 	ctx := context.Background()
-	for _, row := range memberKeyRows {
+	for _, row := range append(memberKeyRows, memberWorkloadRows...) {
 		t.Run(row.name, func(t *testing.T) {
 			eventually(t, func() error { return row.do(ctx, r) }, row.want)
 		})
@@ -547,11 +548,12 @@ func TestMemberKeyFile(t *testing.T) {
 func TestOwnerKeyKeepsWorking(t *testing.T) {
 	r := newMemberRig(t)
 	r.seedHelpers(t)
+	r.seedWorkloads(t)
 	ctx := context.Background()
 	if err := r.admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "other"}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []struct {
+	rows := append(ownerWorkloadRows(ctx, r), []struct {
 		name string
 		do   func() error
 	}{
@@ -614,7 +616,8 @@ func TestOwnerKeyKeepsWorking(t *testing.T) {
 		{"delete the egress fence", func() error {
 			return r.admin.Delete(ctx, fence())
 		}},
-	} {
+	}...)
+	for _, row := range rows {
 		if err := row.do(); err != nil {
 			t.Errorf("owner: %s: %v", row.name, err)
 		}
