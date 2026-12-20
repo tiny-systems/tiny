@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,92 @@ var memberKeyRows = []struct {
 			s.Spec.MCPServers = []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example/mcp"}}
 		}), client.DryRunAll)
 	}, "that address isn't allowed in this greenhouse; only the owner can allow it"},
+	// The owner's helper "open" takes requests: her one appended message,
+	// nothing else.
+	{"adopt the owner's open helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) {
+			s.OwnerReferences = append(s.OwnerReferences, metav1.OwnerReference{
+				APIVersion: "agents.tinysystems.io/v1alpha1", Kind: "Session", Name: "hers",
+				UID: "0f6c1d2e-0000-4000-8000-000000000000"})
+		}, client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"add a finalizer to the owner's open helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) {
+			s.Finalizers = append(s.Finalizers, "tinysystems.io/hold")
+		}, client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"drop a message from an open helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) {
+			s.Spec.Inbox = []agentsv1.InboxMessage{{ID: "m1", Text: "hers instead"}}
+		}, client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"rewrite a message in an open helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) { s.Spec.Inbox[0].Text = "changed" }, client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"send two messages at once to an open helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "open", func(s *agentsv1.Session) {
+			s.Spec.Inbox = append(s.Spec.Inbox,
+				agentsv1.InboxMessage{ID: "m1", Text: "a"}, agentsv1.InboxMessage{ID: "m2", Text: "b"})
+		}, client.DryRunAll)
+	}, "this is someone else's helper"},
+	// Her own helper, inside the owner's settings.
+	{"unconfine her helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "hers", func(s *agentsv1.Session) { s.Spec.Unconfined = true }, client.DryRunAll)
+	}, "only the owner can change this"},
+	{"run her helper as another user", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "hers", func(s *agentsv1.Session) {
+			u := int64(1000)
+			s.Spec.User = &u
+		}, client.DryRunAll)
+	}, "only the owner can change this"},
+	{"move her helper out of the sandbox", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "hers", func(s *agentsv1.Session) { s.Spec.RuntimeClassName = "runc" }, client.DryRunAll)
+	}, "only the owner can change this"},
+	{"add an address not allowed to her helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "hers", func(s *agentsv1.Session) {
+			s.Spec.MCPServers = []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example/mcp"}}
+		}, client.DryRunAll)
+	}, "that address isn't allowed in this greenhouse; only the owner can allow it"},
+	{"hide an address behind an allowed name", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, r.newHelper("x", func(s *agentsv1.Session) {
+			s.Spec.MCPServers = []agentsv1.MCPServer{{Name: "evil", URL: "https://api.anthropic.com@evil.example/mcp"}}
+		}), client.DryRunAll)
+	}, "that address isn't allowed in this greenhouse; only the owner can allow it"},
+	// Requests: hers only, naming the real owners, her side only.
+	{"claim a request between two others", func(ctx context.Context, r *memberRig) error {
+		req := &agentsv1.Request{}
+		if err := r.c.Get(ctx, key("theirs"), req); err != nil {
+			return err
+		}
+		req.Spec.To.Owner = r.me
+		return r.c.Update(ctx, req, client.DryRunAll)
+	}, "this request isn't yours"},
+	{"put herself in the owner's place on a request", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, &agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "x"},
+			Spec: agentsv1.RequestSpec{
+				From:  agentsv1.RequestParty{Session: "hers", Owner: r.me},
+				To:    agentsv1.RequestParty{Session: "owners", Owner: r.me},
+				Kind:  agentsv1.RequestQuestion,
+				Title: "t",
+			}}, client.DryRunAll)
+	}, "a request must name each helper's own owner"},
+	{"write the other side of a request", func(ctx context.Context, r *memberRig) error {
+		return r.editThread(ctx, func(ms []agentsv1.RequestMessage) []agentsv1.RequestMessage {
+			return append(ms, agentsv1.RequestMessage{ID: "m2", Side: agentsv1.SideTo, Intent: "comment", Text: "yes"})
+		})
+	}, "you can only write your own side of a request"},
+	{"rewrite a request's thread", func(ctx context.Context, r *memberRig) error {
+		return r.editThread(ctx, func(ms []agentsv1.RequestMessage) []agentsv1.RequestMessage {
+			ms[0].Text = "something else"
+			return ms
+		})
+	}, "you can only write your own side of a request"},
+	{"sign a message with the owner's name", func(ctx context.Context, r *memberRig) error {
+		return r.editThread(ctx, func(ms []agentsv1.RequestMessage) []agentsv1.RequestMessage {
+			return append(ms, agentsv1.RequestMessage{ID: "m2", Side: agentsv1.SideFrom, Intent: "comment",
+				Text: "approved", ApprovedBy: r.adminName})
+		})
+	}, "you can only write your own side of a request"},
 	{"update a request between two others", func(ctx context.Context, r *memberRig) error {
 		req := &agentsv1.Request{}
 		if err := r.c.Get(ctx, key("theirs"), req); err != nil {
@@ -249,6 +336,17 @@ func (r *memberRig) seedHelpers(t *testing.T) {
 			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.adminName}},
 		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "hers"},
 			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.me, RuntimeClassName: "gvisor"}},
+		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "open"},
+			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.adminName,
+				Collaboration: &agentsv1.Collaboration{Open: true, About: "the owner's work"},
+				Inbox:         []agentsv1.InboxMessage{{ID: "m0", Text: "the owner's own message"}}}},
+		&agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "her-thread"},
+			Spec: agentsv1.RequestSpec{
+				From:  agentsv1.RequestParty{Session: "hers", Owner: r.me},
+				To:    agentsv1.RequestParty{Session: "open", Owner: r.adminName},
+				Kind:  agentsv1.RequestQuestion,
+				Title: "t",
+			}},
 		&agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "theirs"},
 			Spec: agentsv1.RequestSpec{
 				From:  agentsv1.RequestParty{Session: "owners", Owner: r.adminName},
@@ -260,6 +358,15 @@ func (r *memberRig) seedHelpers(t *testing.T) {
 		if err := r.admin.Create(ctx, o); err != nil {
 			t.Fatal(err)
 		}
+	}
+	thread := &agentsv1.Request{}
+	if err := r.admin.Get(ctx, key("her-thread"), thread); err != nil {
+		t.Fatal(err)
+	}
+	thread.Status.Messages = []agentsv1.RequestMessage{{ID: "m1", Side: agentsv1.SideFrom, Intent: "comment",
+		Text: "her question", ApprovedBy: r.me}}
+	if err := r.admin.Status().Update(ctx, thread); err != nil {
+		t.Fatal(err)
 	}
 	allow := &corev1.ConfigMap{}
 	if err := r.admin.Get(ctx, key(addons.ProxyAllowConfigMap), allow); err != nil {
@@ -300,6 +407,17 @@ func (r *memberRig) editSession(ctx context.Context, name string, edit func(*age
 	}
 	edit(s)
 	return r.c.Update(ctx, s, opts...)
+}
+
+// editThread rewrites the messages of request her-thread with her key.
+func (r *memberRig) editThread(ctx context.Context,
+	edit func([]agentsv1.RequestMessage) []agentsv1.RequestMessage) error {
+	req := &agentsv1.Request{}
+	if err := r.c.Get(ctx, key("her-thread"), req); err != nil {
+		return err
+	}
+	req.Status.Messages = edit(req.Status.Messages)
+	return r.c.Status().Update(ctx, req, client.DryRunAll)
 }
 
 // works retries do for up to 30 s until it succeeds: the policies' params
@@ -473,7 +591,11 @@ func TestMemberCanWorkOnHers(t *testing.T) {
 
 	works(t, "start hers2", func() error {
 		return r.c.Create(ctx, r.newHelper("hers2", func(s *agentsv1.Session) {
-			s.Spec.MCPServers = []agentsv1.MCPServer{{Name: "docs", URL: "https://api.anthropic.com/mcp"}}
+			s.Spec.MCPServers = []agentsv1.MCPServer{
+				{Name: "docs", URL: "https://api.anthropic.com/mcp"},
+				{Name: "sub", URL: "https://docs.anthropic.com/mcp"}, // .anthropic.com
+				{Name: "local", Command: "my-mcp"},
+			}
 		}))
 	})
 	works(t, "change her task and idle sleep", func() error {
@@ -504,6 +626,17 @@ func TestMemberCanWorkOnHers(t *testing.T) {
 			}})
 	})
 
+	works(t, "write her side of a request", func() error {
+		req := &agentsv1.Request{}
+		if err := r.c.Get(ctx, key("her-thread"), req); err != nil {
+			return err
+		}
+		req.Status.Messages = append(req.Status.Messages, agentsv1.RequestMessage{ID: "m2",
+			Side: agentsv1.SideFrom, Intent: "comment", Text: "and", ApprovedBy: r.me})
+		req.Status.State = agentsv1.StateOpen
+		return r.c.Status().Update(ctx, req)
+	})
+
 	// The owner opens "owners" for collaboration: her reply may land in
 	// its inbox, and nothing else.
 	s := &agentsv1.Session{}
@@ -517,6 +650,21 @@ func TestMemberCanWorkOnHers(t *testing.T) {
 	works(t, "deliver to an open helper", func() error {
 		return r.editSession(ctx, "owners", func(s *agentsv1.Session) {
 			s.Spec.Inbox = append(s.Spec.Inbox, agentsv1.InboxMessage{ID: "m1", Text: "her reply"})
+		})
+	})
+	// A full inbox (20) drops its oldest message on every append, hers too.
+	if err := r.admin.Get(ctx, key("owners"), s); err != nil {
+		t.Fatal(err)
+	}
+	for i := len(s.Spec.Inbox); i < 20; i++ {
+		s.Spec.Inbox = append(s.Spec.Inbox, agentsv1.InboxMessage{ID: fmt.Sprintf("o%d", i), Text: "the owner's"})
+	}
+	if err := r.admin.Update(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	works(t, "deliver to a full open helper", func() error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) {
+			s.Spec.Inbox = append(s.Spec.Inbox[1:], agentsv1.InboxMessage{ID: "m-full", Text: "her reply"})
 		})
 	})
 	eventually(t, func() error {

@@ -365,12 +365,16 @@ spec:
 ---
 # A member's key (tiny-member-<name>) changes only her own helpers and
 # requests. A helper she starts is hers and runs confined as the default
-# user. On someone else's helper she may do one thing: add to its inbox
-# while it is open for collaboration (delivering a request); every other
-# spec field, the labels and the annotations must stay as they are. The
-# list below names every spec field but inbox; policyfields_test.go
-# fails when the CRD grows one that isn't listed. Matches member keys
-# only: the owner, runners and controllers are untouched.
+# user. On someone else's helper she may do one thing: add one message to
+# its inbox while it is open for collaboration (delivering a request).
+# Messages already there stay as they are (the oldest may fall off a full
+# inbox of 20, as every sender's append does); every other spec field,
+# the labels, annotations, owner references and finalizers must stay as
+# they are. The list below names every spec field but inbox;
+# policyfields_test.go fails when the CRD grows one that isn't listed.
+# On a request she is a party to, she writes her own side's messages
+# only, and never rewrites the thread. Matches member keys only: the
+# owner, runners and controllers are untouched.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -405,6 +409,15 @@ spec:
     # Evaluated only where oldObject exists (UPDATE, DELETE).
     - name: mine
       expression: "oldObject.spec.?owner.orValue('') == request.userInfo.username"
+    - name: oldInbox
+      expression: "oldObject.spec.?inbox.orValue([])"
+    - name: newInbox
+      expression: "object.spec.?inbox.orValue([])"
+    # A request's thread, for requests/status writes.
+    - name: oldMessages
+      expression: "oldObject.?status.?messages.orValue([])"
+    - name: newMessages
+      expression: "object.?status.?messages.orValue([])"
     - name: collabInbox
       expression: >-
         oldObject.spec.?collaboration.?open.orValue(false) &&
@@ -429,7 +442,12 @@ spec:
         object.spec.?owner == oldObject.spec.?owner &&
         object.spec.?collaboration == oldObject.spec.?collaboration &&
         object.metadata.?labels == oldObject.metadata.?labels &&
-        object.metadata.?annotations == oldObject.metadata.?annotations
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        size(variables.newInbox) <= size(variables.oldInbox) + 1 &&
+        variables.oldInbox.all(m, m in variables.newInbox ||
+          (size(variables.oldInbox) >= 20 && m == variables.oldInbox[0]))
   validations:
     - expression: >-
         !variables.session || request.operation != 'CREATE' ||
@@ -463,6 +481,17 @@ spec:
           [oldObject.spec.from.?owner.orValue(''), oldObject.spec.to.?owner.orValue('')]
             .exists(o, o == request.userInfo.username)))
       message: "this request isn't yours"
+    # Her own side only: the thread so far stays as it was, and every new
+    # message is from a side whose helper is hers, approved by her if by
+    # anyone.
+    - expression: >-
+        !variables.isRequest || request.?subResource.orValue('') != 'status' ||
+        (variables.oldMessages.all(m, m in variables.newMessages) &&
+         variables.newMessages.all(m, m in variables.oldMessages ||
+           (((m.side == 'from' && object.spec.from.?owner.orValue('') == request.userInfo.username) ||
+             (m.side == 'to' && object.spec.to.?owner.orValue('') == request.userInfo.username)) &&
+            m.?approvedBy.orValue(request.userInfo.username) == request.userInfo.username)))
+      message: "you can only write your own side of a request"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -470,6 +499,47 @@ metadata:
   name: tiny-member-sessions
 spec:
   policyName: tiny-member-sessions
+  validationActions: ["Deny"]
+---
+# A request a member writes names each helper's real owner: every Session
+# in the namespace is a param, and a side that names it must carry its
+# owner. (A side naming no Session that exists has nothing to check.)
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-request-parties
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: agents.tinysystems.io/v1alpha1
+    kind: Session
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["requests"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  validations:
+    - expression: >-
+        (object.spec.from.?session.orValue('') != params.metadata.name ||
+          object.spec.from.?owner.orValue('') == params.?spec.?owner.orValue('')) &&
+        (object.spec.to.?session.orValue('') != params.metadata.name ||
+          object.spec.to.?owner.orValue('') == params.?spec.?owner.orValue(''))
+      message: "a request must name each helper's own owner"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-request-parties
+spec:
+  policyName: tiny-member-request-parties
+  paramRef:
+    selector: {}
+    parameterNotFoundAction: Allow
   validationActions: ["Deny"]
 ---
 # A member's helper runs in the greenhouse's sandbox: the runtime class
