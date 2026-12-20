@@ -720,7 +720,7 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	}
 	// No manager exists: the creator materialises the workload, and the
 	// ownerRef ties its lifetime to the Session CR.
-	if err := workload.Ensure(ctx, s.Kube.Client, se); err != nil {
+	if err := workload.EnsureNew(ctx, s.Kube.Client, se, false); err != nil {
 		// The Session exists: hand it back with the error so a caller
 		// that rolls back (a playbook run) can delete it.
 		return se, fmt.Errorf("session created but workload failed: %w", err)

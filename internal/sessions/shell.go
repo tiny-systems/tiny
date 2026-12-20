@@ -6,6 +6,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,82 +30,49 @@ func (s *Store) ensureShellPod(ctx context.Context, session string, attempt int)
 		return "", err
 	}
 	name := session + "-shell"
+	want := shellPodFor(se)
 	pod := &corev1.Pod{}
 	err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, pod)
-	if apierrors.IsNotFound(err) {
-		image := se.Spec.Image
-		if image == "" {
-			// Match the runtime's default so the shell has the agent's tools.
-			image = workload.DefaultAgentImage()
-		}
-		pod = &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      name,
-				Namespace: s.Kube.Namespace,
-				Labels:    map[string]string{appLabelKey: "tiny-shell", workload.SessionLabel: session},
-				// The session owns the shell pod: deleting the session sweeps it.
-				OwnerReferences: []metav1.OwnerReference{{
-					APIVersion: agentsv1.GroupVersion.String(),
-					Kind:       "Session",
-					Name:       se.Name,
-					UID:        se.UID,
-					Controller: ptr(true),
-				}},
-			},
-			Spec: corev1.PodSpec{
-				RestartPolicy: corev1.RestartPolicyNever,
-				// Whoever opens it gets a plain shell on the workspace, no
-				// more: no service account token, the helper's own sandbox,
-				// and the restricted container hardening.
-				AutomountServiceAccountToken: ptr(false),
-				RuntimeClassName:             runtimeClassOf(se),
-				SecurityContext: &corev1.PodSecurityContext{
-					FSGroup:        ptr(workload.AgentUID),
-					SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-				},
-				Volumes: []corev1.Volume{{
-					Name: "workspace",
-					VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: session + "-workspace"},
-					},
-				}},
-				Containers: []corev1.Container{{
-					Name:       ShellContainer,
-					Image:      image,
-					Command:    []string{"sh", "-c", "sleep 43200"}, // half a day, then it reaps itself
-					WorkingDir: "/workspace",
-					SecurityContext: &corev1.SecurityContext{
-						RunAsUser:                ptr(workload.AgentUID),
-						RunAsNonRoot:             ptr(true),
-						AllowPrivilegeEscalation: ptr(false),
-						Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-					},
-					VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
-				}},
-			},
-		}
+	switch {
+	case apierrors.IsNotFound(err):
+		pod = want.DeepCopy()
 		if err := s.Kube.Client.Create(ctx, pod); err != nil {
 			return "", fmt.Errorf("create shell pod: %w", err)
 		}
-	} else if err != nil {
+	case err != nil:
 		return "", err
+	case !shellPodIsOurs(pod, want, se):
+		// A pod under the shell's name that this helper didn't make, or
+		// not the way tiny makes it (someone else's, or an earlier
+		// release's): never opened. Take it away and make the real one.
+		if attempt >= 1 {
+			return "", fmt.Errorf("%s isn't this helper's shell: retry in a moment", name)
+		}
+		if err := s.removeShellPod(ctx, pod); err != nil {
+			return "", fmt.Errorf("%s isn't this helper's shell, and it couldn't be taken away: %w", name, err)
+		}
+		return s.ensureShellPod(ctx, session, attempt+1)
 	}
+	uid := pod.UID
 
 	// Wait until it can take an exec.
 	for {
 		if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, pod); err == nil {
+			if pod.UID != uid || !shellPodIsOurs(pod, want, se) {
+				return "", fmt.Errorf("%s was replaced while it started: retry in a moment", name)
+			}
 			switch pod.Status.Phase {
 			case corev1.PodRunning:
 				return name, nil
 			case corev1.PodFailed, corev1.PodSucceeded:
 				// A leftover finished shell pod: replace it.
-				if err := s.Kube.Client.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
-					return "", err
-				}
 				// One replacement attempt; a second corpse means something
 				// is actually wrong and recursing forever would hide it.
 				if attempt >= 1 {
 					return "", fmt.Errorf("shell pod %s keeps dying (phase %s) — check the image and the workspace PVC", name, pod.Status.Phase)
+				}
+				if err := s.removeShellPod(ctx, pod); err != nil {
+					return "", err
 				}
 				return s.ensureShellPod(ctx, session, attempt+1)
 			}
@@ -115,6 +83,112 @@ func (s *Store) ensureShellPod(ctx context.Context, session string, attempt int)
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// removeShellPod deletes a shell pod and waits until it is gone.
+func (s *Store) removeShellPod(ctx context.Context, pod *corev1.Pod) error {
+	if err := s.Kube.Client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil &&
+		!apierrors.IsNotFound(err) {
+		return err
+	}
+	for {
+		err := s.Kube.Client.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for %s to go: %w", pod.Name, ctx.Err())
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// shellPodFor is the shell pod tiny makes for a helper.
+func shellPodFor(se *agentsv1.Session) *corev1.Pod {
+	session := se.Name
+	image := se.Spec.Image
+	if image == "" {
+		// Match the runtime's default so the shell has the agent's tools.
+		image = workload.DefaultAgentImage()
+	}
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      session + "-shell",
+			Namespace: se.Namespace,
+			Labels:    map[string]string{appLabelKey: "tiny-shell", workload.SessionLabel: session},
+			// The session owns the shell pod: deleting the session sweeps it.
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: agentsv1.GroupVersion.String(),
+				Kind:       "Session",
+				Name:       se.Name,
+				UID:        se.UID,
+				Controller: ptr(true),
+			}},
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			// Whoever opens it gets a plain shell on the workspace, no
+			// more: no service account token, the helper's own sandbox,
+			// and the restricted container hardening.
+			AutomountServiceAccountToken: ptr(false),
+			RuntimeClassName:             runtimeClassOf(se),
+			SecurityContext: &corev1.PodSecurityContext{
+				FSGroup:        ptr(workload.AgentUID),
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			},
+			Volumes: []corev1.Volume{{
+				Name: "workspace",
+				VolumeSource: corev1.VolumeSource{
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: session + "-workspace"},
+				},
+			}},
+			Containers: []corev1.Container{{
+				Name:       ShellContainer,
+				Image:      image,
+				Command:    []string{"sh", "-c", "sleep 43200"}, // half a day, then it reaps itself
+				WorkingDir: "/workspace",
+				SecurityContext: &corev1.SecurityContext{
+					RunAsUser:                ptr(workload.AgentUID),
+					RunAsNonRoot:             ptr(true),
+					AllowPrivilegeEscalation: ptr(false),
+					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+				},
+				VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
+			}},
+		},
+	}
+}
+
+// shellPodIsOurs reports whether a pod found under the shell's name is the
+// one tiny makes for this helper: controlled by this very Session, not on
+// its way out, and in every field that decides what runs and what it
+// reaches the same as want. A key that could make a pod under that name
+// (a member's, in the moment before the greenhouse knows the Session) can
+// at most make the same pod tiny would.
+func shellPodIsOurs(got, want *corev1.Pod, se *agentsv1.Session) bool {
+	owner := metav1.GetControllerOf(got)
+	if owner == nil || owner.UID != se.UID || got.DeletionTimestamp != nil || len(got.OwnerReferences) != 1 {
+		return false
+	}
+	g, w := got.Spec, want.Spec
+	if len(g.Containers) != 1 || len(g.InitContainers) != 0 || len(g.EphemeralContainers) != 0 {
+		return false
+	}
+	gc, wc := g.Containers[0], w.Containers[0]
+	sa := g.ServiceAccountName
+	return equality.Semantic.DeepEqual(got.Labels, want.Labels) &&
+		(sa == "" || sa == defaultServiceAccount) &&
+		equality.Semantic.DeepEqual(g.AutomountServiceAccountToken, w.AutomountServiceAccountToken) &&
+		equality.Semantic.DeepEqual(g.RuntimeClassName, w.RuntimeClassName) &&
+		equality.Semantic.DeepEqual(g.SecurityContext, w.SecurityContext) &&
+		equality.Semantic.DeepEqual(g.Volumes, w.Volumes) &&
+		!g.HostNetwork && !g.HostPID && !g.HostIPC &&
+		gc.Name == wc.Name && gc.Image == wc.Image && gc.WorkingDir == wc.WorkingDir &&
+		equality.Semantic.DeepEqual(gc.Command, wc.Command) &&
+		len(gc.Args) == 0 && len(gc.Env) == 0 && len(gc.EnvFrom) == 0 &&
+		equality.Semantic.DeepEqual(gc.SecurityContext, wc.SecurityContext) &&
+		equality.Semantic.DeepEqual(gc.VolumeMounts, wc.VolumeMounts)
 }
 
 // DeleteShellPod removes the inspection pod, if any.
@@ -128,6 +202,10 @@ func (s *Store) DeleteShellPod(ctx context.Context, session string) error {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// defaultServiceAccount is what the API server fills in for a pod that
+// names no service account.
+const defaultServiceAccount = "default"
 
 // runtimeClassOf is the session's sandboxed runtime, nil for the node's own.
 func runtimeClassOf(se *agentsv1.Session) *string {

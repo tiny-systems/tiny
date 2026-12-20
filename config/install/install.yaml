@@ -1001,14 +1001,16 @@ spec:
          !variables.spec.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
          !variables.meta.?annotations.orValue({}).exists(k, k.contains('apparmor') || k.contains('seccomp')))
       message: "only the owner can start helpers with that"
-    # Placement is the owner's: no chosen node, pool or priority. A pod
-    # keeps the two tolerations the API server gives every pod.
+    # Placement is the owner's: no chosen node, pool or priority (a pod
+    # may only carry a class the cluster gives every pod, of no priority),
+    # and a pod that goes when asked (the default 30 s grace at most). A
+    # pod keeps the two tolerations the API server gives every pod.
     - expression: >-
         !variables.newPods ||
         (!has(variables.spec.nodeName) && !has(variables.spec.affinity) &&
          size(variables.spec.?nodeSelector.orValue({})) == 0 &&
-         !variables.spec.?priorityClassName.orValue('').startsWith('system-') &&
-         (!variables.deployment || variables.spec.?priorityClassName.orValue('') == '') &&
+         (variables.spec.?priorityClassName.orValue('') == '' || variables.spec.?priority.orValue(1) <= 0) &&
+         variables.spec.?terminationGracePeriodSeconds.orValue(30) <= 30 &&
          size(variables.spec.?resourceClaims.orValue([])) == 0 &&
          variables.spec.?tolerations.orValue([]).all(t, variables.pod &&
            t.?key.orValue('') in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] &&

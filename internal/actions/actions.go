@@ -106,7 +106,7 @@ func createSession(ctx context.Context, c client.Client, q *agentsv1.Question, p
 	if err := c.Create(ctx, s); err != nil {
 		return "", fmt.Errorf("create session: %w", err)
 	}
-	if err := workload.Ensure(ctx, c, s); err != nil {
+	if err := workload.EnsureNew(ctx, c, s, false); err != nil {
 		return "", fmt.Errorf("session created but workload failed: %w", err)
 	}
 	return s.Name, nil

@@ -10,6 +10,7 @@ import (
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -192,6 +193,7 @@ func (r *memberRig) seedWorkloads(t *testing.T) {
 	for _, o := range []client.Object{
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "gvisor"}, Handler: "runsc"},
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "tiny-runner"}},
+		&schedulingv1.PriorityClass{ObjectMeta: metav1.ObjectMeta{Name: "high"}, Value: 1000000},
 		// An owner's helper as tiny makes it: the stored key in its env.
 		helperDeployment("owners", owners.UID, func(d *appsv1.Deployment) {
 			d.Spec.Template.Spec.RuntimeClassName = nil
@@ -518,6 +520,15 @@ var memberWorkloadRows = []struct {
 	}), startsWith},
 	{"run ahead of the owner's helpers", createX(func(d *appsv1.Deployment) {
 		d.Spec.Template.Spec.PriorityClassName = "high"
+	}), startsWith},
+	{"start a shell ahead of the owner's helpers", createShellX(func(p *corev1.Pod) {
+		p.Spec.PriorityClassName = "high"
+	}), startsWith},
+	{"linger after being stopped", createX(func(d *appsv1.Deployment) {
+		d.Spec.Template.Spec.TerminationGracePeriodSeconds = ptrTo(int64(86400))
+	}), startsWith},
+	{"start a shell that lingers", createShellX(func(p *corev1.Pod) {
+		p.Spec.TerminationGracePeriodSeconds = ptrTo(int64(86400))
 	}), startsWith},
 	{"claim a device", createX(func(d *appsv1.Deployment) {
 		d.Spec.Template.Spec.ResourceClaims = []corev1.PodResourceClaim{{Name: "gpu",

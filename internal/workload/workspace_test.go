@@ -6,6 +6,7 @@ package workload
 // both a terminating claim and one owned by a different session.
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -46,7 +48,7 @@ func TestEnsureWorkspaceRefusesTerminatingClaim(t *testing.T) {
 	}}
 	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(pvc).Build()
 
-	err := ensureWorkspace(t.Context(), c, testSession("uid-new"))
+	err := ensureWorkspace(t.Context(), c, testSession("uid-new"), false)
 	if err == nil || !strings.Contains(err.Error(), "still being deleted") {
 		t.Fatalf("want loud terminating-claim error, got %v", err)
 	}
@@ -61,7 +63,7 @@ func TestEnsureWorkspaceRefusesForeignClaim(t *testing.T) {
 	}
 	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(pvc).Build()
 
-	err := ensureWorkspace(t.Context(), c, testSession("uid-new"))
+	err := ensureWorkspace(t.Context(), c, testSession("uid-new"), false)
 	if err == nil || !strings.Contains(err.Error(), "earlier session") {
 		t.Fatalf("want foreign-owner error, got %v", err)
 	}
@@ -73,7 +75,7 @@ func TestEnsureWorkspaceRefusesUncontrolledClaim(t *testing.T) {
 	scheme := workspaceScheme(t)
 	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "s1-workspace", Namespace: "ns"}}
 	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(pvc).Build()
-	if err := ensureWorkspace(t.Context(), c, testSession("uid-new")); err == nil {
+	if err := ensureWorkspace(t.Context(), c, testSession("uid-new"), false); err == nil {
 		t.Fatal("a claim no Session controls was adopted")
 	}
 }
@@ -120,13 +122,13 @@ func TestEnsureWorkspaceAcceptsOwnClaimAndCreatesFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(pvc).Build()
-	if err := ensureWorkspace(t.Context(), c, se); err != nil {
+	if err := ensureWorkspace(t.Context(), c, se, false); err != nil {
 		t.Fatalf("own claim must be accepted: %v", err)
 	}
 
 	// And with nothing there, a fresh claim is created and owned.
 	c2 := clientfake.NewClientBuilder().WithScheme(scheme).Build()
-	if err := ensureWorkspace(t.Context(), c2, se); err != nil {
+	if err := ensureWorkspace(t.Context(), c2, se, false); err != nil {
 		t.Fatalf("fresh create: %v", err)
 	}
 	got := &corev1.PersistentVolumeClaim{}
@@ -183,6 +185,52 @@ func TestPullPolicyFollowsTagMutability(t *testing.T) {
 	for _, img := range cached {
 		if got := PullPolicyFor(img); got != corev1.PullIfNotPresent {
 			t.Errorf("PullPolicyFor(%q) = %v, want IfNotPresent — a version tag is immutable", img, got)
+		}
+	}
+}
+
+// TestEnsureChecksTheDeploymentFirst: a squatted Deployment is refused
+// before the workspace is made, so its pod never binds the real one.
+func TestEnsureChecksTheDeploymentFirst(t *testing.T) {
+	scheme := workspaceScheme(t)
+	if err := appsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	se := testSession("uid-new")
+	squat := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "s1-agent", Namespace: "ns"}}
+	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(squat).Build()
+	if err := Ensure(t.Context(), c, se); err == nil {
+		t.Fatal("a squatted Deployment was adopted")
+	}
+	err := c.Get(t.Context(), types.NamespacedName{Namespace: "ns", Name: "s1-workspace"}, &corev1.PersistentVolumeClaim{})
+	if err == nil {
+		t.Fatal("the workspace was made next to a squatted Deployment")
+	}
+}
+
+// TestEnsureNewAdoptsNothing: right after its Session is made, a
+// Deployment or workspace under its name carrying its genuine uid (a
+// member's key racing the greenhouse's checks) is still never used.
+func TestEnsureNewAdoptsNothing(t *testing.T) {
+	scheme := workspaceScheme(t)
+	if err := appsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	se := testSession("uid-new")
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "s1-agent", Namespace: "ns"}}
+	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "s1-workspace", Namespace: "ns"}}
+	for _, o := range []metav1.Object{dep, claim} {
+		if err := controllerutil.SetControllerReference(se, o, scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, objs := range map[string][]client.Object{
+		"her Deployment": {dep.DeepCopy()},
+		"her workspace":  {claim.DeepCopy()},
+	} {
+		c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+		if err := EnsureNew(t.Context(), c, se, false); err == nil || !errors.Is(err, ErrNotThisHelpers) {
+			t.Errorf("%s with the genuine uid: %v", name, err)
 		}
 	}
 }

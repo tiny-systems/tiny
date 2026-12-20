@@ -105,7 +105,11 @@ func Create(ctx context.Context, c client.Client, s *agentsv1.Session) error {
 	if err := workload.RefuseIfPruned(ctx, c, want, s); err != nil {
 		return err
 	}
-	return Ensure(ctx, c, s)
+	// Just made: nothing of its workload may exist yet.
+	if err := workload.EnsureNew(ctx, c, s, true); err != nil {
+		return fmt.Errorf("session %s exists but its workload failed: %w", s.Name, err)
+	}
+	return nil
 }
 
 // Ensure creates whatever is missing of an existing Session's workload

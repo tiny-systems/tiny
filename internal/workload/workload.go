@@ -14,6 +14,7 @@ package workload
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -175,7 +176,7 @@ func ptr[T any](v T) *T { return &v }
 // A failed read of the settings ConfigMap or an add-on Service is
 // tolerated: the pod is built without what that read would have added.
 func Ensure(ctx context.Context, c client.Client, s *agentsv1.Session) error {
-	return ensure(ctx, c, s, false)
+	return ensure(ctx, c, s, false, false)
 }
 
 // EnsureStrict is Ensure for callers outside the cluster operator's
@@ -185,26 +186,42 @@ func Ensure(ctx context.Context, c client.Client, s *agentsv1.Session) error {
 // proxy settings, which the namespace's NetworkPolicy would then cut off.
 // NotFound still means the add-on is not installed and succeeds.
 func EnsureStrict(ctx context.Context, c client.Client, s *agentsv1.Session) error {
-	return ensure(ctx, c, s, true)
+	return ensure(ctx, c, s, true, false)
 }
 
-func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict bool) error {
-	if err := ensureWorkspace(ctx, c, s); err != nil {
-		return fmt.Errorf("workspace: %w", err)
-	}
+// EnsureNew is Ensure for a Session this caller has just created: its
+// workspace and Deployment can't exist yet, so any that do were made by
+// someone else (a member's key racing the greenhouse's own checks, which
+// learn of a new Session a moment late) and are never used.
+func EnsureNew(ctx context.Context, c client.Client, s *agentsv1.Session, strict bool) error {
+	return ensure(ctx, c, s, strict, true)
+}
+
+// ErrNotThisHelpers is a workspace or Deployment under a helper's name
+// that the helper didn't make.
+var ErrNotThisHelpers = errors.New("isn't this helper's: retry in a moment or pick another name")
+
+func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict, fresh bool) error {
+	// The Deployment first: a squatter's pod must never get to bind the
+	// workspace this call is about to make.
 	dep := &appsv1.Deployment{}
 	err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: DeploymentName(s)}, dep)
-	if err == nil {
+	switch {
+	case err == nil:
 		// Found is ours only when this Session controls it: one made ahead
 		// of the Session under its name (or left by an earlier one) is
-		// never adopted.
-		if owner := metav1.GetControllerOf(dep); owner == nil || owner.UID != s.UID {
-			return fmt.Errorf("%s isn't this helper's: retry in a moment or pick another name", DeploymentName(s))
+		// never adopted, and on a fresh Session nothing is.
+		if owner := metav1.GetControllerOf(dep); fresh || owner == nil || owner.UID != s.UID {
+			return fmt.Errorf("%s %w", DeploymentName(s), ErrNotThisHelpers)
 		}
-		return nil
-	}
-	if !apierrors.IsNotFound(err) {
+	case !apierrors.IsNotFound(err):
 		return err
+	}
+	if err := ensureWorkspace(ctx, c, s, fresh); err != nil {
+		return fmt.Errorf("workspace: %w", err)
+	}
+	if err == nil {
+		return nil
 	}
 	// Every way a session comes to exist (tiny new, pkg/session, an
 	// action, kubectl) ends here, so the namespace sandbox is applied here
@@ -249,10 +266,13 @@ func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict bo
 	}
 	return nil
 }
-func ensureWorkspace(ctx context.Context, c client.Client, s *agentsv1.Session) error {
+func ensureWorkspace(ctx context.Context, c client.Client, s *agentsv1.Session, fresh bool) error {
 	pvc := &corev1.PersistentVolumeClaim{}
 	err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: workspaceName(s)}, pvc)
 	if err == nil {
+		if fresh {
+			return fmt.Errorf("%s %w", workspaceName(s), ErrNotThisHelpers)
+		}
 		// Found is not the same as ours. A claim mid-deletion, or one still
 		// owned by an earlier session of the same name, is about to be swept
 		// by GC — adopt it and the pod parks Pending on a claim that never
