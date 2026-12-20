@@ -41,12 +41,27 @@ func TestValidMemberName(t *testing.T) {
 			t.Errorf("ValidMemberName(%q) = %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "Yuliya", "2anna", "-a", "a_b", "a234567890123456789012345678901", "a:b"} {
+	for _, bad := range []string{"", "Yuliya", "2anna", "-a", "a_b", "a234567890123456789012345678901", "a:b",
+		"ann--b", "ann-"} {
 		err := ValidMemberName(bad)
 		if err == nil {
 			t.Errorf("ValidMemberName(%q) accepted", bad)
 		} else if err.Error() != "a person's name here is lowercase letters, digits and dashes, at most 30" {
 			t.Errorf("message = %q", err)
 		}
+	}
+}
+
+func TestMemberNameKeepsHelperNamesApart(t *testing.T) {
+	for _, bad := range []string{"agent", "agent-x", "x-agent", "a-agent-b"} {
+		if err := ValidMemberName(bad); err == nil {
+			t.Errorf("ValidMemberName(%q) accepted", bad)
+		}
+	}
+	if err := ValidMemberName("agentur"); err != nil {
+		t.Errorf("agentur: %v", err)
+	}
+	if HelperPrefix("ann") != "m-ann--" {
+		t.Fatalf("HelperPrefix = %q", HelperPrefix("ann"))
 	}
 }

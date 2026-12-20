@@ -190,3 +190,30 @@ func TestMemberWakesOpenHelperReplicasOnly(t *testing.T) {
 		t.Error("the owner's wake left the template on no proxy")
 	}
 }
+
+// TestMemberHelpersCarryHerName: a member's helpers are named after her,
+// whether she names them or not, and a name already hers isn't doubled.
+func TestMemberHelpersCarryHerName(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"mine", "m-y--mine"},
+		{"m-y--mine", "m-y--mine"},
+		{"", "m-y--"},
+	} {
+		s, _ := modelAuthStore(t,
+			switchboard(map[string]string{"egress": trueWord, "egressProxy": trueWord,
+				settings.KeyFederationRule: "r", settings.KeyFederationOrganization: "o"}),
+			proxyService(), allowList("api.anthropic.com\n"))
+		asMember(s)
+		se, err := s.Create(t.Context(), CreateOpts{Name: tc.name, Task: "x"})
+		if err != nil {
+			t.Fatalf("%q: %v", tc.name, err)
+		}
+		got := se.Name
+		if tc.name == "" {
+			got = se.GenerateName
+		}
+		if got != tc.want {
+			t.Errorf("named %q: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

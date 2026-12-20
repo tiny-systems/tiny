@@ -3,6 +3,8 @@ package sessions
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -162,33 +164,72 @@ func shellPodFor(se *agentsv1.Session) *corev1.Pod {
 
 // shellPodIsOurs reports whether a pod found under the shell's name is the
 // one tiny makes for this helper: controlled by this very Session, not on
-// its way out, and in every field that decides what runs and what it
-// reaches the same as want. A key that could make a pod under that name
-// (a member's, in the moment before the greenhouse knows the Session) can
-// at most make the same pod tiny would.
+// its way out, and its whole spec what shellPodFor gives once the fields
+// the API server, admission and the scheduler fill in are set aside.
+// Anything else, known or not, means it isn't ours.
 func shellPodIsOurs(got, want *corev1.Pod, se *agentsv1.Session) bool {
 	owner := metav1.GetControllerOf(got)
 	if owner == nil || owner.UID != se.UID || got.DeletionTimestamp != nil || len(got.OwnerReferences) != 1 {
 		return false
 	}
-	g, w := got.Spec, want.Spec
-	if len(g.Containers) != 1 || len(g.InitContainers) != 0 || len(g.EphemeralContainers) != 0 {
-		return false
+	for k := range got.Annotations {
+		if strings.Contains(k, "apparmor") || strings.Contains(k, "seccomp") {
+			return false
+		}
 	}
-	gc, wc := g.Containers[0], w.Containers[0]
-	sa := g.ServiceAccountName
 	return equality.Semantic.DeepEqual(got.Labels, want.Labels) &&
-		(sa == "" || sa == defaultServiceAccount) &&
-		equality.Semantic.DeepEqual(g.AutomountServiceAccountToken, w.AutomountServiceAccountToken) &&
-		equality.Semantic.DeepEqual(g.RuntimeClassName, w.RuntimeClassName) &&
-		equality.Semantic.DeepEqual(g.SecurityContext, w.SecurityContext) &&
-		equality.Semantic.DeepEqual(g.Volumes, w.Volumes) &&
-		!g.HostNetwork && !g.HostPID && !g.HostIPC &&
-		gc.Name == wc.Name && gc.Image == wc.Image && gc.WorkingDir == wc.WorkingDir &&
-		equality.Semantic.DeepEqual(gc.Command, wc.Command) &&
-		len(gc.Args) == 0 && len(gc.Env) == 0 && len(gc.EnvFrom) == 0 &&
-		equality.Semantic.DeepEqual(gc.SecurityContext, wc.SecurityContext) &&
-		equality.Semantic.DeepEqual(gc.VolumeMounts, wc.VolumeMounts)
+		equality.Semantic.DeepEqual(normalShellSpec(got.Spec), normalShellSpec(want.Spec))
+}
+
+// defaultTolerations are the two the API server gives every pod.
+var defaultTolerations = map[string]bool{"node.kubernetes.io/not-ready": true, "node.kubernetes.io/unreachable": true}
+
+// normalShellSpec sets aside what the cluster fills into a pod tiny didn't
+// write: the API server's defaults, the scheduler's node, the runtime
+// class's overhead, a priority of none, the default tolerations.
+func normalShellSpec(in corev1.PodSpec) corev1.PodSpec {
+	sp := *in.DeepCopy()
+	sp.NodeName, sp.Overhead = "", nil
+	if sp.Priority != nil && *sp.Priority <= 0 {
+		sp.Priority, sp.PriorityClassName = nil, ""
+	}
+	if sp.PreemptionPolicy != nil && *sp.PreemptionPolicy == corev1.PreemptLowerPriority {
+		sp.PreemptionPolicy = nil
+	}
+	if sp.SchedulerName == corev1.DefaultSchedulerName {
+		sp.SchedulerName = ""
+	}
+	if sp.DNSPolicy == corev1.DNSClusterFirst {
+		sp.DNSPolicy = ""
+	}
+	if sp.TerminationGracePeriodSeconds != nil && *sp.TerminationGracePeriodSeconds == corev1.DefaultTerminationGracePeriodSeconds {
+		sp.TerminationGracePeriodSeconds = nil
+	}
+	if sp.EnableServiceLinks != nil && *sp.EnableServiceLinks {
+		sp.EnableServiceLinks = nil
+	}
+	if sp.ServiceAccountName == defaultServiceAccount {
+		sp.ServiceAccountName = ""
+	}
+	if sp.DeprecatedServiceAccount == defaultServiceAccount {
+		sp.DeprecatedServiceAccount = ""
+	}
+	sp.Tolerations = slices.DeleteFunc(sp.Tolerations, func(t corev1.Toleration) bool {
+		return defaultTolerations[t.Key] && t.Effect == corev1.TaintEffectNoExecute
+	})
+	for i := range sp.Containers {
+		c := &sp.Containers[i]
+		if c.TerminationMessagePath == corev1.TerminationMessagePathDefault {
+			c.TerminationMessagePath = ""
+		}
+		if c.TerminationMessagePolicy == corev1.TerminationMessageReadFile {
+			c.TerminationMessagePolicy = ""
+		}
+		// Which pull policy a tag gets is the API server's guess, and
+		// changes nothing about what runs.
+		c.ImagePullPolicy = ""
+	}
+	return sp
 }
 
 // DeleteShellPod removes the inspection pod, if any.

@@ -887,6 +887,16 @@ spec:
       expression: >-
         size(variables.helper) <= 40 && !variables.helper.contains('-agent-') &&
         variables.helper.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    # Her helpers' names start with m-<her name>-- (tiny-member-names).
+    - name: prefix
+      expression: >-
+        'm-' + request.userInfo.username.substring(size('system:serviceaccount:' + request.namespace +
+          ':tiny-member-')) + '--'
+    # The helper a pod belongs to, for a pod she deletes or opens.
+    - name: podHelper
+      expression: >-
+        request.name.endsWith('-shell') ? request.name.substring(0, size(request.name) - 6) :
+        variables.agentPod ? request.name.split('-agent-')[0] : ''
     # An object written whole (not a delete, not a scale).
     - name: written
       expression: >-
@@ -912,6 +922,18 @@ spec:
         ((request.name.endsWith('-shell') && size(request.name) <= 46 &&
           !request.name.contains('-agent-')) || variables.agentPod)
       message: "this isn't part of one of your helpers"
+    # Only her own helpers' names, whatever the greenhouse knows yet. Waking
+    # someone else's open helper through its scale is tiny-member-own's.
+    - expression: >-
+        variables.scale ||
+        variables.prefix.matches('^m-[a-z][a-z0-9]*(-[a-z0-9]+)*--$') &&
+        ((variables.deployment || variables.claim || (variables.pod && request.operation == 'CREATE')) ?
+          variables.helper : variables.podHelper).startsWith(variables.prefix)
+      message: "this is someone else's helper"
+    # A pod she takes away goes in the default grace at most.
+    - expression: >-
+        request.operation != 'DELETE' || request.?options.?gracePeriodSeconds.orValue(0) <= 30
+      message: "only the owner can start helpers with that"
     - expression: >-
         !variables.written ||
         (size(object.metadata.?ownerReferences.orValue([])) == 1 &&
@@ -985,7 +1007,9 @@ spec:
           !c.?securityContext.?seLinuxOptions.hasValue() &&
           c.?securityContext.?procMount.orValue('Default') == 'Default' &&
           !c.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
-          !c.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) != 0))
+          !c.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) != 0) &&
+          !has(c.lifecycle) && !c.?livenessProbe.?exec.hasValue() &&
+          !c.?readinessProbe.?exec.hasValue() && !c.?startupProbe.?exec.hasValue())
       message: "only the owner can start helpers with that"
     - expression: >-
         !variables.newPods ||
@@ -1132,4 +1156,52 @@ spec:
   paramRef:
     selector: {}
     parameterNotFoundAction: Allow
+  validationActions: ["Deny"]
+---
+# Whose a helper's name is. A member's helpers are named m-<her name>--…
+# (tiny member add keeps names to letters, digits and single dashes, so
+# one person's start is never another's), and nobody else may start a
+# helper under that shape. So a name she can use is always hers: every
+# Deployment, pod and workspace she makes (tiny-member-workload) carries
+# it, and none can ever be made under the name of a helper that isn't
+# hers, whether or not the greenhouse has heard of it yet.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-names
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions"]
+        operations: ["CREATE"]
+  variables:
+    - name: name
+      expression: >-
+        object.metadata.?name.orValue('') != '' ? object.metadata.name :
+        object.metadata.?generateName.orValue('')
+    - name: memberKey
+      expression: "'system:serviceaccount:' + request.namespace + ':tiny-member-'"
+    - name: member
+      expression: >-
+        request.userInfo.username.startsWith(variables.memberKey) ?
+          request.userInfo.username.substring(size(variables.memberKey)) : ''
+  validations:
+    - expression: >-
+        variables.member == '' ||
+        (variables.member.matches('^[a-z][a-z0-9]*(-[a-z0-9]+)*$') &&
+         variables.name.startsWith('m-' + variables.member + '--'))
+      message: "a helper you start is named after you"
+    - expression: >-
+        variables.member != '' || !(variables.name.startsWith('m-') && variables.name.contains('--'))
+      message: "that name is kept for a member's helpers"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-names
+spec:
+  policyName: tiny-member-names
   validationActions: ["Deny"]

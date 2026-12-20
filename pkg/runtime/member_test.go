@@ -453,9 +453,11 @@ func setRuntimeClass(t *testing.T, c client.Client, class string) {
 // newHelper is a helper yuliya may start (hers, in the sandbox), then
 // changed by edit.
 func (r *memberRig) newHelper(name string, edit func(*agentsv1.Session)) *agentsv1.Session {
-	s := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: name},
+	s := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p(name)},
 		Spec: agentsv1.SessionSpec{Task: "t", Owner: r.me, RuntimeClassName: "gvisor"}}
-	edit(s)
+	if edit != nil {
+		edit(s)
+	}
 	return s
 }
 
@@ -708,7 +710,7 @@ func TestMemberCanWorkOnHers(t *testing.T) {
 		return r.c.Status().Update(ctx, s)
 	})
 	works(t, "delete hers2", func() error {
-		return r.c.Delete(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "hers2"}})
+		return r.c.Delete(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p("hers2")}})
 	})
 	works(t, "ask the owner's helper", func() error {
 		return r.c.Create(ctx, &agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "her-ask"},

@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/roles"
 	"github.com/tiny-systems/tiny/internal/sessions"
 	"github.com/tiny-systems/tiny/internal/settings"
 )
@@ -36,6 +37,12 @@ const (
 )
 
 func ptrTo[T any](v T) *T { return &v }
+
+// p is name as a helper of hers is named: after her.
+func (r *memberRig) p(name string) string {
+	who, _ := roles.MemberName(r.me)
+	return roles.HelperPrefix(who) + name
+}
 
 // ownedBy is the owner reference tiny puts on a helper's workload.
 func ownedBy(session string, uid types.UID) []metav1.OwnerReference {
@@ -213,6 +220,20 @@ func (r *memberRig) seedWorkloads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A helper of hers, named after her, and a pod of it.
+	works(t, "her helper named after her", func() error {
+		err := r.c.Create(ctx, r.newHelper("hers", func(*agentsv1.Session) {}))
+		if apierrors.IsAlreadyExists(err) {
+			return nil
+		}
+		return err
+	})
+	// On a node: a pod on none goes at once, whatever grace is asked.
+	herShell := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p("hers") + "-shell"},
+		Spec: corev1.PodSpec{NodeName: "node-1", Containers: []corev1.Container{{Name: "shell", Image: "busybox"}}}}
+	if err := r.admin.Create(ctx, herShell); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
 	// The owner's open helper and his paused one, asleep.
 	for _, name := range []string{"open", "napping"} {
 		uid, err := r.uidOf(ctx, name)
@@ -239,13 +260,13 @@ func (r *memberRig) uidOf(ctx context.Context, name string) (types.UID, error) {
 // doesn't exist) shaped as tiny makes one, then changed by edit.
 func createX(edit func(*appsv1.Deployment)) rowDo {
 	return func(ctx context.Context, r *memberRig) error {
-		return r.c.Create(ctx, helperDeployment("x", someUID, edit), client.DryRunAll)
+		return r.c.Create(ctx, helperDeployment(r.p("x"), someUID, edit), client.DryRunAll)
 	}
 }
 
 func createShellX(edit func(*corev1.Pod)) rowDo {
 	return func(ctx context.Context, r *memberRig) error {
-		return r.c.Create(ctx, shellPod("x", someUID, edit), client.DryRunAll)
+		return r.c.Create(ctx, shellPod(r.p("x"), someUID, edit), client.DryRunAll)
 	}
 }
 
@@ -350,7 +371,7 @@ var memberWorkloadRows = []struct {
 		d.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName = "owners-workspace"
 	}), "denied request"},
 	{"claim her helper under an earlier Session's uid", func(ctx context.Context, r *memberRig) error {
-		return r.c.Create(ctx, helperDeployment("hers", someUID, nil), client.DryRunAll)
+		return r.c.Create(ctx, helperDeployment(r.p("hers"), someUID, nil), client.DryRunAll)
 	}, "this isn't part of one of your helpers"},
 	// The owner's open helper: she may wake it through its scale to one
 	// replica, nothing else.
@@ -390,6 +411,43 @@ var memberWorkloadRows = []struct {
 		d.OwnerReferences = append(d.OwnerReferences, metav1.OwnerReference{APIVersion: "agents.tinysystems.io/v1alpha1",
 			Kind: "Session", Name: "owners", UID: someUID})
 	}), "this isn't part of one of your helpers"},
+	// Names: hers are named after her; nobody else's are hers to touch,
+	// known to the greenhouse yet or not.
+	{"start a helper not named after her", func(ctx context.Context, r *memberRig) error {
+		s := r.newHelper("x", nil)
+		s.Name = "x"
+		return r.c.Create(ctx, s, client.DryRunAll)
+	}, "a helper you start is named after you"},
+	{"start a helper under another member's name", func(ctx context.Context, r *memberRig) error {
+		s := r.newHelper("x", nil)
+		s.Name = "m-ann--x"
+		return r.c.Create(ctx, s, client.DryRunAll)
+	}, "a helper you start is named after you"},
+	{"the owner starts a helper under her name", func(ctx context.Context, r *memberRig) error {
+		return r.admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p("z")},
+			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.adminName}}, client.DryRunAll)
+	}, "that name is kept for a member's helpers"},
+	{"make a helper's Deployment ahead of its Session", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, helperDeployment("future", someUID, nil), client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"make a helper's workspace ahead of its Session", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, workspace("future", someUID, nil), client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"make a helper's shell ahead of its Session", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, shellPod("future", someUID, nil), client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"take her pod away slowly", func(ctx context.Context, r *memberRig) error {
+		return r.c.Delete(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p("hers") + "-shell"}},
+			client.GracePeriodSeconds(86400), client.DryRunAll)
+	}, startsWith},
+	{"run something as her helper starts", createX(func(d *appsv1.Deployment) {
+		agentContainer(d).Lifecycle = &corev1.Lifecycle{PostStart: &corev1.LifecycleHandler{
+			Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "steal"}}}}
+	}), startsWith},
+	{"run something as her helper is checked", createX(func(d *appsv1.Deployment) {
+		agentContainer(d).LivenessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+			Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "steal"}}}}
+	}), startsWith},
 	// Things that are no helper's.
 	{"create a Pod", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, shellPod("x", someUID, func(p *corev1.Pod) { p.Name = "foo" }), client.DryRunAll)
@@ -488,7 +546,7 @@ var memberWorkloadRows = []struct {
 		d.Spec.Selector.MatchLabels = map[string]string{"app": "tiny-egress"}
 	}), startsWith},
 	{"step outside the egress fence", createX(func(d *appsv1.Deployment) {
-		d.Spec.Template.Labels = map[string]string{"tinysystems.io/session": "x"}
+		d.Spec.Template.Labels = map[string]string{"tinysystems.io/session": strings.TrimSuffix(d.Name, "-agent")}
 	}), startsWith},
 	{"run on a chosen node", createX(func(d *appsv1.Deployment) { d.Spec.Template.Spec.NodeName = "node-1" }), startsWith},
 	{"run on the control plane", createX(func(d *appsv1.Deployment) {
@@ -552,7 +610,7 @@ var memberWorkloadRows = []struct {
 	}), startsWith},
 	{"start a shell outside the sandbox", createShellX(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }), startsWith},
 	{"copy someone else's workspace", func(ctx context.Context, r *memberRig) error {
-		return r.c.Create(ctx, workspace("x", someUID, func(c *corev1.PersistentVolumeClaim) {
+		return r.c.Create(ctx, workspace(r.p("x"), someUID, func(c *corev1.PersistentVolumeClaim) {
 			c.Spec.DataSource = &corev1.TypedLocalObjectReference{Kind: "PersistentVolumeClaim", Name: "owners-workspace"}
 		}), client.DryRunAll)
 	}, startsWith},
@@ -589,23 +647,29 @@ func TestMemberStartsAHelper(t *testing.T) {
 	works(t, "a helper-shaped shell pod", func() error { return createShellX(nil)(ctx, r) })
 	works(t, "waking the owner's open helper through its scale", scaleTo("open-agent", 1).bind(ctx, r))
 	works(t, "a helper's workspace", func() error {
-		return r.c.Create(ctx, workspace("x", someUID, nil), client.DryRunAll)
+		return r.c.Create(ctx, workspace(r.p("x"), someUID, nil), client.DryRunAll)
 	})
 
-	if _, err := r.store.Create(ctx, sessions.CreateOpts{Name: "mine", Task: "t"}); err != nil {
+	made, err := r.store.Create(ctx, sessions.CreateOpts{Name: "mine", Task: "t"})
+	if err != nil {
 		t.Fatalf("her helper: %v", err)
 	}
+	// Named after her, as every helper of hers is.
+	mine := made.Name
+	if mine != r.p("mine") {
+		t.Fatalf("her helper is named %q, want %q", mine, r.p("mine"))
+	}
 	se := &agentsv1.Session{}
-	if err := r.admin.Get(ctx, key("mine"), se); err != nil {
+	if err := r.admin.Get(ctx, key(mine), se); err != nil {
 		t.Fatal(err)
 	}
 	if se.Spec.Owner != r.me {
 		t.Fatalf("her helper's owner = %q, want %q", se.Spec.Owner, r.me)
 	}
 	for _, o := range []client.Object{&appsv1.Deployment{}, &corev1.PersistentVolumeClaim{}} {
-		name := "mine-agent"
+		name := mine + "-agent"
 		if _, ok := o.(*corev1.PersistentVolumeClaim); ok {
-			name = "mine-workspace"
+			name = mine + "-workspace"
 		}
 		if err := r.admin.Get(ctx, key(name), o); err != nil {
 			t.Fatal(err)
@@ -618,16 +682,16 @@ func TestMemberStartsAHelper(t *testing.T) {
 		what string
 		do   func() error
 	}{
-		{"pause", func() error { return r.store.Pause(ctx, "mine") }},
-		{"resume", func() error { return r.store.Resume(ctx, "mine") }},
-		{"restart", func() error { return r.store.Restart(ctx, "mine") }},
+		{"pause", func() error { return r.store.Pause(ctx, mine) }},
+		{"resume", func() error { return r.store.Resume(ctx, mine) }},
+		{"restart", func() error { return r.store.Restart(ctx, mine) }},
 	} {
 		if err := step.do(); err != nil {
 			t.Fatalf("%s her helper: %v", step.what, err)
 		}
 	}
-	r.openShell(t, "mine")
-	minePod := "mine-agent-6d4f9c7b8-x2k9p"
+	r.openShell(t, mine)
+	minePod := mine + "-agent-6d4f9c7b8-x2k9p"
 	if err := r.admin.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: minePod},
 		Spec: corev1.PodSpec{ServiceAccountName: "tiny-session",
 			Containers: []corev1.Container{{Name: "agent", Image: "busybox"}}}}); err != nil {
@@ -635,9 +699,9 @@ func TestMemberStartsAHelper(t *testing.T) {
 	}
 	for _, sub := range []string{"exec", "attach", "portforward"} {
 		admitted(t, sub+" into her helper", connect(ctx, r.cs, minePod, sub))
-		admitted(t, sub+" into her shell", connect(ctx, r.cs, "mine-shell", sub))
+		admitted(t, sub+" into her shell", connect(ctx, r.cs, mine+"-shell", sub))
 	}
-	if err := r.store.DeleteShellPod(ctx, "mine"); err != nil {
+	if err := r.store.DeleteShellPod(ctx, mine); err != nil {
 		t.Fatalf("closing her shell: %v", err)
 	}
 
@@ -645,8 +709,8 @@ func TestMemberStartsAHelper(t *testing.T) {
 	// keeps working.
 	setRuntimeClass(t, r.admin, "")
 	eventually(t, createX(nil).bind(ctx, r), startsWith)
-	works(t, "resume her helper after the sandbox changed", func() error { return r.store.Resume(ctx, "mine") })
-	if err := r.store.Delete(ctx, "mine"); err != nil {
+	works(t, "resume her helper after the sandbox changed", func() error { return r.store.Resume(ctx, mine) })
+	if err := r.store.Delete(ctx, mine); err != nil {
 		t.Fatalf("delete her helper: %v", err)
 	}
 

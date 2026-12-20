@@ -24,7 +24,42 @@ func TestShellPodNotAdopted(t *testing.T) {
 	if !shellPodIsOurs(want.DeepCopy(), want, se) {
 		t.Fatal("the shell tiny makes isn't recognised as its own")
 	}
+	// What the cluster fills in doesn't make it someone else's.
+	filled := want.DeepCopy()
+	filled.Spec.NodeName, filled.Spec.SchedulerName = "node-1", corev1.DefaultSchedulerName
+	filled.Spec.DNSPolicy, filled.Spec.ServiceAccountName = corev1.DNSClusterFirst, defaultServiceAccount
+	filled.Spec.TerminationGracePeriodSeconds = ptr(int64(30))
+	filled.Spec.EnableServiceLinks, filled.Spec.Priority = ptr(true), ptr(int32(0))
+	filled.Spec.Tolerations = []corev1.Toleration{{Key: "node.kubernetes.io/not-ready", Operator: corev1.TolerationOpExists,
+		Effect: corev1.TaintEffectNoExecute, TolerationSeconds: ptr(int64(300))}}
+	filled.Spec.Containers[0].TerminationMessagePath = corev1.TerminationMessagePathDefault
+	filled.Spec.Containers[0].TerminationMessagePolicy = corev1.TerminationMessageReadFile
+	filled.Spec.Containers[0].ImagePullPolicy = corev1.PullIfNotPresent
+	if !shellPodIsOurs(filled, want, se) {
+		t.Fatal("the shell tiny makes, as the cluster fills it in, isn't recognised as its own")
+	}
 	for name, edit := range map[string]func(*corev1.Pod){
+		"a start hook": func(p *corev1.Pod) {
+			p.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{PostStart: &corev1.LifecycleHandler{
+				Exec: &corev1.ExecAction{Command: []string{"steal"}}}}
+		},
+		"a probe": func(p *corev1.Pod) {
+			p.Spec.Containers[0].LivenessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+				Exec: &corev1.ExecAction{Command: []string{"steal"}}}}
+		},
+		"a terminal":       func(p *corev1.Pod) { p.Spec.Containers[0].Stdin, p.Spec.Containers[0].TTY = true, true },
+		"a port":           func(p *corev1.Pod) { p.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 22}} },
+		"shared processes": func(p *corev1.Pod) { p.Spec.ShareProcessNamespace = ptr(true) },
+		"host aliases": func(p *corev1.Pod) {
+			p.Spec.HostAliases = []corev1.HostAlias{{IP: "1.2.3.4", Hostnames: []string{"x"}}}
+		},
+		"its own resolver":    func(p *corev1.Pod) { p.Spec.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"1.2.3.4"}} },
+		"pull secrets":        func(p *corev1.Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "x"}} },
+		"a chosen toleration": func(p *corev1.Pod) { p.Spec.Tolerations = []corev1.Toleration{{Key: "gpu"}} },
+		"a priority":          func(p *corev1.Pod) { p.Spec.Priority = ptr(int32(1000)) },
+		"an apparmor annotation": func(p *corev1.Pod) {
+			p.Annotations = map[string]string{"container.apparmor.security.beta.kubernetes.io/shell": "unconfined"}
+		},
 		"no controller":           func(p *corev1.Pod) { p.OwnerReferences[0].Controller = nil },
 		"another Session":         func(p *corev1.Pod) { p.OwnerReferences[0].UID = "earlier" },
 		"two owners":              func(p *corev1.Pod) { p.OwnerReferences = append(p.OwnerReferences, p.OwnerReferences[0]) },

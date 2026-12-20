@@ -57,13 +57,23 @@ func IsMember(username string) bool {
 	return ok
 }
 
-var memberName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`)
+var memberName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // ValidMemberName refuses a name that can't be a member's: it becomes part
-// of a ServiceAccount name.
+// of a ServiceAccount name and starts every helper of hers
+// (HelperPrefix). Single dashes only, so one person's start is never
+// another's; and no "agent" between dashes, which helper names can't hold.
 func ValidMemberName(name string) error {
-	if !memberName.MatchString(name) {
+	if len(name) > 30 || !memberName.MatchString(name) {
 		return errors.New("a person's name here is lowercase letters, digits and dashes, at most 30")
+	}
+	if strings.Contains("-"+name+"-", "-agent-") {
+		return errors.New("a person's name here can't hold the word agent between dashes")
 	}
 	return nil
 }
+
+// HelperPrefix starts the name of every helper a member starts: the
+// greenhouse lets her start, and work on, helpers named so and no others,
+// and lets nobody else start one.
+func HelperPrefix(member string) string { return "m-" + member + "--" }

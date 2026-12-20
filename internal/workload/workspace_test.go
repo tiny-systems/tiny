@@ -232,5 +232,11 @@ func TestEnsureNewAdoptsNothing(t *testing.T) {
 		if err := EnsureNew(t.Context(), c, se, false); err == nil || !errors.Is(err, ErrNotThisHelpers) {
 			t.Errorf("%s with the genuine uid: %v", name, err)
 		}
+		// And it doesn't outlive the refusal.
+		for _, o := range objs {
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(o), o.DeepCopyObject().(client.Object)); err == nil {
+				t.Errorf("%s: still there after the refusal", name)
+			}
+		}
 	}
 }

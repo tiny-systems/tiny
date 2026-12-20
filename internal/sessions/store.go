@@ -681,11 +681,7 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	if se.Spec.Owner == "" {
 		se.Spec.Owner = s.defaultOwner(ctx)
 	}
-	if o.Name != "" {
-		se.Name = o.Name
-	} else {
-		se.GenerateName = "s-"
-	}
+	se.Name, se.GenerateName = helperName(o.Name, me, member)
 	if o.EnvSecret != "" {
 		se.Annotations["tinysystems.io/env-secret"] = o.EnvSecret
 	}
@@ -721,11 +717,36 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	// No manager exists: the creator materialises the workload, and the
 	// ownerRef ties its lifetime to the Session CR.
 	if err := workload.EnsureNew(ctx, s.Kube.Client, se, false); err != nil {
+		if errors.Is(err, workload.ErrNotThisHelpers) {
+			// Something under its name it didn't make: the new helper goes
+			// too (taking anything that claimed it as owner with it).
+			_ = s.Kube.Client.Delete(ctx, se, client.Preconditions{UID: &se.UID})
+			return nil, fmt.Errorf("session could not start: %w", err)
+		}
 		// The Session exists: hand it back with the error so a caller
 		// that rolls back (a playbook run) can delete it.
 		return se, fmt.Errorf("session created but workload failed: %w", err)
 	}
 	return se, nil
+}
+
+// helperName is what a new helper is called: the name asked for, or one
+// the API server makes up. A member's helpers carry her name first: the
+// greenhouse lets her start no others (tiny-member-names).
+func helperName(asked, me string, member bool) (name, generate string) {
+	prefix := "s-"
+	if member {
+		who, _ := roles.MemberName(me)
+		prefix = roles.HelperPrefix(who)
+	}
+	switch {
+	case asked == "":
+		return "", prefix
+	case member && !strings.HasPrefix(asked, prefix):
+		return prefix + asked, ""
+	default:
+		return asked, ""
+	}
 }
 
 // Delete removes a session; its pod and workspace cascade away.

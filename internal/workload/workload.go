@@ -212,6 +212,9 @@ func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict, f
 		// of the Session under its name (or left by an earlier one) is
 		// never adopted, and on a fresh Session nothing is.
 		if owner := metav1.GetControllerOf(dep); fresh || owner == nil || owner.UID != s.UID {
+			if fresh {
+				removeSquatter(ctx, c, dep)
+			}
 			return fmt.Errorf("%s %w", DeploymentName(s), ErrNotThisHelpers)
 		}
 	case !apierrors.IsNotFound(err):
@@ -261,16 +264,40 @@ func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict, f
 	if err := controllerutil.SetControllerReference(s, dep, c.Scheme()); err != nil {
 		return err
 	}
-	if err := c.Create(ctx, dep); err != nil {
+	if err := createOrRefuse(ctx, c, dep, fresh); err != nil {
 		return fmt.Errorf("create deployment: %w", err)
 	}
 	return nil
 }
+
+// removeSquatter deletes what a just-made Session found under its name,
+// exactly that object (its uid), so nothing foreign outlives the refusal.
+// Best effort: the refusal stands either way.
+func removeSquatter(ctx context.Context, c client.Client, o client.Object) {
+	uid := o.GetUID()
+	_ = c.Delete(ctx, o, client.Preconditions{UID: &uid})
+}
+
+// createOrRefuse creates o; when something took its name in the meantime
+// (on a just-made Session, nothing may have), that is removed and refused.
+func createOrRefuse(ctx context.Context, c client.Client, o client.Object, fresh bool) error {
+	err := c.Create(ctx, o)
+	if !apierrors.IsAlreadyExists(err) || !fresh {
+		return err
+	}
+	found, ok := o.DeepCopyObject().(client.Object)
+	if ok && c.Get(ctx, client.ObjectKeyFromObject(o), found) == nil {
+		removeSquatter(ctx, c, found)
+	}
+	return fmt.Errorf("%s %w", o.GetName(), ErrNotThisHelpers)
+}
+
 func ensureWorkspace(ctx context.Context, c client.Client, s *agentsv1.Session, fresh bool) error {
 	pvc := &corev1.PersistentVolumeClaim{}
 	err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: workspaceName(s)}, pvc)
 	if err == nil {
 		if fresh {
+			removeSquatter(ctx, c, pvc)
 			return fmt.Errorf("%s %w", workspaceName(s), ErrNotThisHelpers)
 		}
 		// Found is not the same as ours. A claim mid-deletion, or one still
@@ -308,7 +335,7 @@ func ensureWorkspace(ctx context.Context, c client.Client, s *agentsv1.Session, 
 	if err := controllerutil.SetControllerReference(s, pvc, c.Scheme()); err != nil {
 		return err
 	}
-	return c.Create(ctx, pvc)
+	return createOrRefuse(ctx, c, pvc, fresh)
 }
 
 func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agentsv1.Session, strict bool) (corev1.PodSpec, map[string]string, error) {

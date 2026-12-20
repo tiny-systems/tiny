@@ -355,7 +355,7 @@ transcript resumes.
 | `tiny shell <session>` | shell on a session's workspace — finished sessions too |
 | `tiny collab open <session> --about "…"` / `tiny collab close <session>` | let other people's helpers send this session requests, or stop |
 | `tiny requests` / `tiny request <name>` | requests with other people's sessions, and the thread of one |
-| `tiny member add <name>` / `tiny member rm <name>` | give a person a member's key (a kubeconfig file, `./<name>.kubeconfig` or `-o <file>`): she works with her own helpers, cards and requests, but can't change greenhouse settings, read stored keys or hand out keys, with this app or kubectl; `rm` takes it back at once and her helpers stay hers |
+| `tiny member add <name>` / `tiny member rm <name>` | give a person a member's key (a kubeconfig file, `./<name>.kubeconfig` or `-o <file>`): she works with her own helpers, cards and requests, but can't change greenhouse settings, read stored keys or hand out keys, with this app or kubectl; her helpers are named after her (`m-<name>--…`), and nobody else can start one under that name; `rm` takes it back at once and her helpers stay hers. A name is lowercase letters, digits and single dashes, at most 30 |
 | `tiny questions` | every decision waiting on a human; `--json` for event sources, `--all` to include idle nudges |
 | `tiny playbook run review-panel owner/repo#212` | several assistants review a PR on their own; the votes decide by quorum (`tiny playbook status` to follow) |
 | `tiny gateway on` | keep the Claude credential in the egress proxy; agent pods hold a placeholder (`tiny federation` stores none, for API billing). A Gemini API key is kept there without asking whenever the allow-list is on |
