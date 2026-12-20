@@ -17,7 +17,8 @@
 #                   read the rest of the namespace. No Secrets, no
 #                   settings, no fence, no RBAC, nothing outside the
 #                   namespace. Admission policies narrow it to her own
-#                   helpers.
+#                   helpers, and to starting projects, never changing a
+#                   project's brief (tiny-member-projects).
 #
 # Sessions are Deployments Kubernetes itself keeps alive; whoever creates
 # a session (your CLI, a runner job) materialises its workload with their
@@ -1572,4 +1573,67 @@ metadata:
   name: tiny-member-names
 spec:
   policyName: tiny-member-names
+  validationActions: ["Deny"]
+---
+# Projects (Channels) are shared to use and owner-only to change. A
+# member may start a project, brief and all, and start helpers in any
+# project, but the brief every new helper reads first (ChannelBrief: the
+# topic, and the title it names the project by) is the owner's to change
+# afterwards, hers included. Archiving is the owner's too: an archived
+# project takes no new helpers, the owner's included. Labels and
+# annotations stay free; nothing reads them. Owner references and
+# finalizers don't: one pointing at her helper would let the garbage
+# collector delete the project with it, and a finalizer would hold it.
+# Deleting is refused twice: the member Role has no delete on channels,
+# and this policy says so in words if that ever changes. Param-less, so a
+# greenhouse without tiny-settings is never touched.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-projects
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["channels"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: update
+      expression: "request.operation == 'UPDATE'"
+  validations:
+    - expression: "request.operation != 'DELETE'"
+      message: "only the greenhouse owner can delete a project"
+    - expression: >-
+        !variables.update ||
+        object.spec.?topic.orValue('') == oldObject.spec.?topic.orValue('')
+      message: "only the greenhouse owner can change a project's brief"
+    - expression: >-
+        !variables.update ||
+        object.spec.?title.orValue('') == oldObject.spec.?title.orValue('')
+      message: "only the greenhouse owner can rename a project; its name is part of the brief"
+    - expression: >-
+        !variables.update ||
+        object.spec.?archived.orValue(false) == oldObject.spec.?archived.orValue(false)
+      message: "only the greenhouse owner can archive a project or bring one back"
+    - expression: >-
+        request.operation == 'DELETE' ||
+        (variables.update ?
+          object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+          object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) :
+          size(object.metadata.?ownerReferences.orValue([])) == 0 &&
+          size(object.metadata.?finalizers.orValue([])) == 0)
+      message: "a project can't be tied to a helper or held on to"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-projects
+spec:
+  policyName: tiny-member-projects
   validationActions: ["Deny"]

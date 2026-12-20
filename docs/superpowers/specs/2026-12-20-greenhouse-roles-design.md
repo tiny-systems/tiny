@@ -51,7 +51,8 @@ real team"). The owner now wants roles for people, enforced.
 | Start helpers, runs; message, answer, stop, resume, wake **her own** | yes | yes |
 | Delete, move, copy, change **her own** helpers | yes | yes |
 | Same on **someone else's** helper | yes | no |
-| Projects: create, edit brief, archive | yes | yes (shared, like helpers' work) — *call, see below* |
+| Projects: create (with a brief), start helpers in one | yes | yes (shared to use) |
+| Projects: change a brief or title, archive, delete | yes | no (owner's decision, 2026-12-20) |
 | Answer a card meant for someone else | n/a (cards are per person) | no |
 | Internet tab: mode, allow-list, one-click Allow | yes | no (reads it) |
 | Sign-ins: model accounts, gateway, stored keys | yes | no (reads which exist, never secrets) |
@@ -161,8 +162,16 @@ flow does it). Release only when the owner says "release".
 
 ## Calls I made (check these)
 
-- **Projects are shared:** a member can create projects and edit briefs.
-  Alternative: owner-only. Projects are work, not greenhouse settings.
+- **Projects: shared to use, owner-only to change the brief** (owner's
+  decision 2026-12-20, replacing "members may edit briefs"). A member can
+  create a project with its brief and use any project for her helpers.
+  Changing any project's topic afterwards, hers included, is the owner's:
+  every new helper in it, the owner's too, reads the brief first. The
+  title counts as brief (`ChannelBrief` names the project by it), and so
+  does archiving (an archived project takes no new helpers). Delete was
+  never in the member Role. Labels and annotations stay free; owner
+  references and finalizers don't (garbage-collect or hold the project).
+  Enforced by `tiny-member-projects` (param-less).
 - **Ask the owner** instead of a dead Allow button for a member's stuck
   helper. Alternative: just disabled.
 - **Taking back access keeps her helpers** (owner can delete them).

@@ -598,8 +598,10 @@ func TestMemberKeyFile(t *testing.T) {
 	r.seedWorkloads(t)
 	r.seedHerPod(t)
 	r.seedHeld(t)
+	r.seedProjects(t)
 	ctx := context.Background()
-	rows := append(append(append(memberKeyRows, memberWorkloadRows...), memberTokenRows...), memberPremergeRows...)
+	rows := append(append(append(append(memberKeyRows, memberWorkloadRows...), memberTokenRows...),
+		memberPremergeRows...), memberProjectRows...)
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			eventually(t, func() error { return row.do(ctx, r) }, row.want)

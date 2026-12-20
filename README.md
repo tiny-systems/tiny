@@ -182,7 +182,8 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
   started in a channel reads its topic first; each helper has one home
   channel, and moving one (`tiny channel move`) leaves its pod running.
   A channel is a `Channel` object in the greenhouse, so every teammate
-  and client sees the same ones. See
+  and client sees the same ones; members can start one, and only the
+  owner changes a brief once it's there. See
   [channels](https://tinysystems.dev/docs/channels/).
 - **Sessions share a namespace, on purpose.** A sandbox exists to keep
   agents away from each other; these can reach each other when you want
@@ -453,6 +454,13 @@ everything they run: she can't delete one (or its Deployment) in a way that
 leaves its pods running. `tiny questions` says in plain words what allowing
 each card does (start a helper, open a port, turn on the file store, run or
 grow a playbook, post a comment).
+
+Projects (channels) are shared to use and the owner's to change. A member can
+start a project, brief and all, and start or move her helpers into any
+project. After that, only the owner can change a project's brief (its topic,
+and the title the brief names it by), archive or bring one back, or delete
+one, her own projects included: every new helper in the project reads that
+brief first, the owner's helpers too.
 
 What to know:
 
