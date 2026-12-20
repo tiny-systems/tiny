@@ -53,11 +53,17 @@ func TestMemberPodHoldsNoSecrets(t *testing.T) {
 			t.Errorf("member pod has secret volume %s", v.Name)
 		}
 	}
+	if member.AutomountServiceAccountToken == nil || *member.AutomountServiceAccountToken {
+		t.Errorf("member pod mounts the service account token: %v", member.AutomountServiceAccountToken)
+	}
 	if v, _ := envOf(member.Containers[0], envBaseURL); v != "http://10.96.0.77:8080" {
 		t.Errorf("ANTHROPIC_BASE_URL = %q", v)
 	}
 
 	owner := build("system:admin")
+	if owner.AutomountServiceAccountToken != nil {
+		t.Errorf("owner's helper lost its token: %v", *owner.AutomountServiceAccountToken)
+	}
 	hasEnv := false
 	for _, e := range owner.Containers[0].EnvFrom {
 		if e.SecretRef != nil && e.SecretRef.Name == AgentEnvSecret {

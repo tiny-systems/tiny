@@ -52,8 +52,9 @@ func restricted(add ...corev1.Capability) *corev1.SecurityContext {
 // helper's service account, the sandbox, its workspace, no Secret.
 func helperPodSpec(helper string) corev1.PodSpec {
 	return corev1.PodSpec{
-		ServiceAccountName: "tiny-session",
-		RuntimeClassName:   ptrTo("gvisor"),
+		ServiceAccountName:           "tiny-session",
+		AutomountServiceAccountToken: ptrTo(false),
+		RuntimeClassName:             ptrTo("gvisor"),
 		SecurityContext: &corev1.PodSecurityContext{FSGroup: ptrTo(int64(61000)),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 		InitContainers: []corev1.Container{{Name: "workspace-perms", Image: "busybox",
@@ -198,11 +199,26 @@ func (r *memberRig) seedWorkloads(t *testing.T) {
 				LocalObjectReference: corev1.LocalObjectReference{Name: "tiny-agent-env"}, Optional: ptrTo(true)}}}
 		}),
 		workspace("owners", owners.UID, nil),
+		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "napping",
+			Annotations: map[string]string{sessions.PausedAnnotation: "true"}},
+			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.adminName,
+				Collaboration: &agentsv1.Collaboration{Open: true, About: "the owner's work"}}},
 		plainPod(ownersPod, map[string]string{"app": "tiny-session", "tinysystems.io/session": "owners"}, nil),
 		plainPod(hersPod, map[string]string{"app": "tiny-session", "tinysystems.io/session": "hers"}, nil),
 		plainPod(egressPod, map[string]string{"app": "tiny-egress"}, nil),
 	} {
 		if err := r.admin.Create(ctx, o); err != nil && !apierrors.IsAlreadyExists(err) {
+			t.Fatal(err)
+		}
+	}
+	// The owner's open helper and his paused one, asleep.
+	for _, name := range []string{"open", "napping"} {
+		uid, err := r.uidOf(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := helperDeployment(name, uid, func(d *appsv1.Deployment) { d.Spec.Replicas = ptrTo(int32(0)) })
+		if err := r.admin.Create(ctx, d); err != nil && !apierrors.IsAlreadyExists(err) {
 			t.Fatal(err)
 		}
 	}
@@ -236,6 +252,28 @@ func agentContainer(d *appsv1.Deployment) *corev1.Container {
 }
 
 const startsWith = "only the owner can start helpers with that"
+
+// editOpen rewrites the owner's open helper's Deployment with her key.
+func editOpen(edit func(*appsv1.Deployment)) rowDo {
+	return func(ctx context.Context, r *memberRig) error {
+		d := &appsv1.Deployment{}
+		if err := r.c.Get(ctx, key("open-agent"), d); err != nil {
+			return err
+		}
+		edit(d)
+		return r.c.Update(ctx, d, client.DryRunAll)
+	}
+}
+
+// scaleTo sets a Deployment's replicas through its scale, with her key.
+func scaleTo(name string, n int32) rowDo {
+	return func(ctx context.Context, r *memberRig) error {
+		_, err := r.cs.AppsV1().Deployments("bp").UpdateScale(ctx, name, &autoscalingv1.Scale{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: name},
+			Spec:       autoscalingv1.ScaleSpec{Replicas: n}}, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+		return err
+	}
+}
 
 // memberWorkloadRows: her key runs nothing that isn't one of her helpers
 // shaped as tiny shapes them. Run by TestMemberKeyFile.
@@ -308,10 +346,48 @@ var memberWorkloadRows = []struct {
 	}, "this is someone else's helper"},
 	{"mount someone else's workspace", createX(func(d *appsv1.Deployment) {
 		d.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName = "owners-workspace"
-	}), "this is someone else's helper"},
+	}), "denied request"},
 	{"claim her helper under an earlier Session's uid", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, helperDeployment("hers", someUID, nil), client.DryRunAll)
 	}, "this isn't part of one of your helpers"},
+	// The owner's open helper: she may wake it through its scale to one
+	// replica, nothing else.
+	{"wake an open helper by rewriting its Deployment", editOpen(func(d *appsv1.Deployment) {
+		d.Spec.Replicas = ptrTo(int32(1))
+	}), "this is someone else's helper"},
+	{"pause an open helper's Deployment", editOpen(func(d *appsv1.Deployment) { d.Spec.Paused = true }),
+		"this is someone else's helper"},
+	{"add a finalizer to an open helper's Deployment", editOpen(func(d *appsv1.Deployment) {
+		d.Finalizers = append(d.Finalizers, "tinysystems.io/hold")
+	}), "this is someone else's helper"},
+	{"annotate an open helper's Deployment", editOpen(func(d *appsv1.Deployment) {
+		d.Annotations = map[string]string{"x": "y"}
+	}), "this is someone else's helper"},
+	{"change an open helper's rollout", editOpen(func(d *appsv1.Deployment) {
+		d.Spec.MinReadySeconds = 30
+	}), "this is someone else's helper"},
+	{"scale an open helper to two", scaleTo("open-agent", 2), "denied request"},
+	{"wake a paused open helper", scaleTo("napping-agent", 1), "this is someone else's helper"},
+	// Names that could pass for another helper's.
+	{"name a Deployment after another helper's pods", createX(func(d *appsv1.Deployment) {
+		d.Name = "owners-agent-aaaa-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-agent"
+	}), "this isn't part of one of your helpers"},
+	{"name a Deployment longer than a helper's", createX(func(d *appsv1.Deployment) {
+		d.Name = strings.Repeat("x", 41) + "-agent"
+	}), "this isn't part of one of your helpers"},
+	{"name a shell after another helper's pods", createShellX(func(p *corev1.Pod) {
+		p.Name = "owners-agent-x-shell"
+	}), "denied request"},
+	{"open a shell in a pod with a borrowed name", func(ctx context.Context, r *memberRig) error {
+		return connect(ctx, r.cs, "owners-agent-x-shell", "exec")
+	}, "this is someone else's helper"},
+	{"own a helper's Deployment without controlling it", createX(func(d *appsv1.Deployment) {
+		d.OwnerReferences[0].Controller = nil
+	}), "this isn't part of one of your helpers"},
+	{"own a helper's Deployment twice", createX(func(d *appsv1.Deployment) {
+		d.OwnerReferences = append(d.OwnerReferences, metav1.OwnerReference{APIVersion: "agents.tinysystems.io/v1alpha1",
+			Kind: "Session", Name: "owners", UID: someUID})
+	}), "this isn't part of one of your helpers"},
 	// Things that are no helper's.
 	{"create a Pod", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, shellPod("x", someUID, func(p *corev1.Pod) { p.Name = "foo" }), client.DryRunAll)
@@ -417,6 +493,36 @@ var memberWorkloadRows = []struct {
 		d.Spec.Template.Spec.Tolerations = []corev1.Toleration{{Key: "node-role.kubernetes.io/control-plane",
 			Operator: corev1.TolerationOpExists}}
 	}), startsWith},
+	{"mount the service account's token", createX(func(d *appsv1.Deployment) {
+		d.Spec.Template.Spec.AutomountServiceAccountToken = nil
+	}), startsWith},
+	{"start a shell with the service account's token", createShellX(func(p *corev1.Pod) {
+		p.Spec.AutomountServiceAccountToken = ptrTo(true)
+	}), startsWith},
+	{"project a pod certificate", createX(func(d *appsv1.Deployment) {
+		d.Spec.Template.Spec.Volumes = append(d.Spec.Template.Spec.Volumes, corev1.Volume{Name: "c",
+			VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
+				PodCertificate: &corev1.PodCertificateProjection{SignerName: "kubernetes.io/kube-apiserver-client-pod",
+					KeyType: "ED25519", CredentialBundlePath: "creds.pem"}}}}}})
+	}), startsWith},
+	{"mount another helper's workspace", createX(func(d *appsv1.Deployment) {
+		d.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName = "y-workspace"
+	}), startsWith},
+	{"run a root sidecar", createX(func(d *appsv1.Deployment) {
+		always := corev1.ContainerRestartPolicyAlways
+		d.Spec.Template.Spec.InitContainers[0].RestartPolicy = &always
+	}), startsWith},
+	{"load a node's own syscall filter", createX(func(d *appsv1.Deployment) {
+		agentContainer(d).SecurityContext.SeccompProfile = &corev1.SeccompProfile{
+			Type: corev1.SeccompProfileTypeLocalhost, LocalhostProfile: ptrTo("open.json")}
+	}), startsWith},
+	{"run ahead of the owner's helpers", createX(func(d *appsv1.Deployment) {
+		d.Spec.Template.Spec.PriorityClassName = "high"
+	}), startsWith},
+	{"claim a device", createX(func(d *appsv1.Deployment) {
+		d.Spec.Template.Spec.ResourceClaims = []corev1.PodResourceClaim{{Name: "gpu",
+			ResourceClaimName: ptrTo("gpu")}}
+	}), startsWith},
 	{"run three at once", createX(func(d *appsv1.Deployment) { d.Spec.Replicas = ptrTo(int32(3)) }), startsWith},
 	{"start a shell that reads tiny-agent-env", createShellX(func(p *corev1.Pod) {
 		p.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
@@ -470,6 +576,7 @@ func TestMemberStartsAHelper(t *testing.T) {
 	// The shapes the refused rows start from are let in.
 	works(t, "a helper-shaped Deployment", func() error { return createX(nil)(ctx, r) })
 	works(t, "a helper-shaped shell pod", func() error { return createShellX(nil)(ctx, r) })
+	works(t, "waking the owner's open helper through its scale", scaleTo("open-agent", 1).bind(ctx, r))
 	works(t, "a helper's workspace", func() error {
 		return r.c.Create(ctx, workspace("x", someUID, nil), client.DryRunAll)
 	})
@@ -613,14 +720,7 @@ func (r *memberRig) deliverOnlyWhileOpen(t *testing.T) {
 		return r.c.Update(ctx, d, client.DryRunAll)
 	}, "denied request")
 	// Her key sees the owner's helper open before it delivers.
-	works(t, "the owner's open helper wakes for her", func() error {
-		d := &appsv1.Deployment{}
-		if err := r.c.Get(ctx, key("owners-agent"), d); err != nil {
-			return err
-		}
-		d.Spec.Replicas = ptrTo(int32(1))
-		return r.c.Update(ctx, d, client.DryRunAll)
-	})
+	works(t, "the owner's open helper wakes for her", scaleTo("owners-agent", 1).bind(ctx, r))
 	if err := r.store.SendText(ctx, "owners", "her reply"); err != nil {
 		t.Fatalf("delivering to the owner's open helper: %v", err)
 	}

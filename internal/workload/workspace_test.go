@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -63,6 +64,51 @@ func TestEnsureWorkspaceRefusesForeignClaim(t *testing.T) {
 	err := ensureWorkspace(t.Context(), c, testSession("uid-new"))
 	if err == nil || !strings.Contains(err.Error(), "earlier session") {
 		t.Fatalf("want foreign-owner error, got %v", err)
+	}
+}
+
+// A claim made ahead of the Session under its name (by a member, say)
+// has no controller, or another one: never adopted.
+func TestEnsureWorkspaceRefusesUncontrolledClaim(t *testing.T) {
+	scheme := workspaceScheme(t)
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "s1-workspace", Namespace: "ns"}}
+	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(pvc).Build()
+	if err := ensureWorkspace(t.Context(), c, testSession("uid-new")); err == nil {
+		t.Fatal("a claim no Session controls was adopted")
+	}
+}
+
+// The same for the Deployment: one already there under the helper's name
+// is used only when this Session controls it.
+func TestEnsureRefusesSquattedDeployment(t *testing.T) {
+	scheme := workspaceScheme(t)
+	if err := appsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	se := testSession("uid-new")
+	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "s1-workspace", Namespace: "ns"}}
+	if err := controllerutil.SetControllerReference(se, claim, scheme); err != nil {
+		t.Fatal(err)
+	}
+	for name, owner := range map[string]*agentsv1.Session{"no controller": nil, "another Session": testSession("uid-old")} {
+		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "s1-agent", Namespace: "ns"}}
+		if owner != nil {
+			if err := controllerutil.SetControllerReference(owner, dep, scheme); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(claim.DeepCopy(), dep).Build()
+		if err := Ensure(t.Context(), c, se); err == nil || !strings.Contains(err.Error(), "isn't this helper's") {
+			t.Errorf("%s: a Deployment this Session doesn't control was adopted: %v", name, err)
+		}
+	}
+	own := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "s1-agent", Namespace: "ns"}}
+	if err := controllerutil.SetControllerReference(se, own, scheme); err != nil {
+		t.Fatal(err)
+	}
+	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(claim.DeepCopy(), own).Build()
+	if err := Ensure(t.Context(), c, se); err != nil {
+		t.Errorf("its own Deployment: %v", err)
 	}
 }
 

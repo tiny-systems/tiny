@@ -48,6 +48,7 @@ func (s *Store) ensureShellPod(ctx context.Context, session string, attempt int)
 					Kind:       "Session",
 					Name:       se.Name,
 					UID:        se.UID,
+					Controller: ptr(true),
 				}},
 			},
 			Spec: corev1.PodSpec{

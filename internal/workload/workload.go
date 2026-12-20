@@ -195,6 +195,12 @@ func ensure(ctx context.Context, c client.Client, s *agentsv1.Session, strict bo
 	dep := &appsv1.Deployment{}
 	err := c.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: DeploymentName(s)}, dep)
 	if err == nil {
+		// Found is ours only when this Session controls it: one made ahead
+		// of the Session under its name (or left by an earlier one) is
+		// never adopted.
+		if owner := metav1.GetControllerOf(dep); owner == nil || owner.UID != s.UID {
+			return fmt.Errorf("%s isn't this helper's: retry in a moment or pick another name", DeploymentName(s))
+		}
 		return nil
 	}
 	if !apierrors.IsNotFound(err) {
@@ -254,7 +260,7 @@ func ensureWorkspace(ctx context.Context, c client.Client, s *agentsv1.Session) 
 		if pvc.DeletionTimestamp != nil {
 			return fmt.Errorf("workspace %s from an earlier session is still being deleted — retry in a moment or pick another name", workspaceName(s))
 		}
-		if owner := metav1.GetControllerOf(pvc); owner != nil && owner.UID != s.UID {
+		if owner := metav1.GetControllerOf(pvc); owner == nil || owner.UID != s.UID {
 			return fmt.Errorf("workspace %s still belongs to an earlier session with this name — retry in a moment or pick another name", workspaceName(s))
 		}
 		return nil
@@ -485,6 +491,9 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 	if member {
 		podSpec.Containers[0].EnvFrom = nil
 		dropRepoKeys(&podSpec)
+		// Nor a token the cluster takes: the greenhouse refuses a member's
+		// pods that mount the service account's (tiny-member-workload).
+		podSpec.AutomountServiceAccountToken = ptr(false)
 	}
 	if command {
 		// The command is untrusted and runs unattended: it gets no deploy

@@ -685,9 +685,11 @@ spec:
 # A member's helper runs in the greenhouse's sandbox: the runtime class
 # the owner set in tiny-settings (runtimeClass). A helper that kept its
 # class after the owner changed the default stays hers to work on. The
-# same goes for the pods her helpers run (Deployments, shell pods), and
-# the only token they may have minted is the one for signing in to the
-# model (federationAudience), never one the cluster takes.
+# same goes for the pods her helpers run (Deployments, shell pods). A
+# token projected into them must be for signing in to the model
+# (federationAudience, never empty). The service account token the
+# cluster would mount is off: tiny-member-workload requires
+# automountServiceAccountToken false.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -746,8 +748,9 @@ spec:
         variables.session || variables.samePods ||
         variables.pod.?volumes.orValue([]).all(v, !has(v.projected) ||
           v.projected.?sources.orValue([]).all(s, !has(s.serviceAccountToken) ||
-            s.serviceAccountToken.?audience.orValue('') ==
-              params.?data.?federationAudience.orValue('https://api.anthropic.com')))
+            (s.serviceAccountToken.?audience.orValue('') != '' &&
+             s.serviceAccountToken.?audience.orValue('') ==
+               params.?data.?federationAudience.orValue('https://api.anthropic.com'))))
       message: "only the owner can start helpers with that"
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -816,9 +819,13 @@ spec:
 # the Session <helper>. Their pods carry no Secret (no stored key, no
 # deploy key, no token the cluster takes), run as the helper's own
 # service account, unprivileged and on no chosen node, labelled as a
-# helper so the egress fence holds them. A Deployment update that leaves
-# its pods as they were (sleep, wake) is not a new shape. Whose helper
-# it is, tiny-member-own says; the sandbox, tiny-member-sandbox.
+# helper so the egress fence holds them, with no service account token
+# mounted. A helper's name is a Session name (at most 40 characters,
+# no "-agent-"), so no generated pod name is cut short into another
+# helper's. A Deployment update that leaves its pods as they were
+# (sleep, wake) is not a new shape. Whose helper it is, tiny-member-own
+# says; the sandbox, tiny-member-sandbox. Its variables are repeated in
+# tiny-member-own: keep the two in step.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -863,7 +870,9 @@ spec:
     - name: claim
       expression: "request.resource.resource == 'persistentvolumeclaims'"
     - name: agentPod
-      expression: "request.name.matches('^[a-z0-9.-]+-agent-[a-z0-9]+-[a-z0-9]+$')"
+      expression: >-
+        request.name.matches('^[a-z0-9.-]+-agent-[a-z0-9]+-[a-z0-9]+$') &&
+        size(request.name.split('-agent-')) == 2 && size(request.name.split('-agent-')[0]) <= 40
     # The helper an object is part of, by its name.
     - name: helper
       expression: >-
@@ -873,6 +882,11 @@ spec:
           request.name.substring(0, size(request.name) - 6) :
         variables.claim && request.name.endsWith('-workspace') ?
           request.name.substring(0, size(request.name) - 10) : ''
+    # A name a Session could have (tiny-session-name).
+    - name: helperName
+      expression: >-
+        size(variables.helper) <= 40 && !variables.helper.contains('-agent-') &&
+        variables.helper.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
     # An object written whole (not a delete, not a scale).
     - name: written
       expression: >-
@@ -894,13 +908,16 @@ spec:
   validations:
     - expression: >-
         (variables.deployment || variables.scale || variables.claim ||
-          (variables.pod && request.operation == 'CREATE')) ? variables.helper != '' :
-        (request.name.endsWith('-shell') || variables.agentPod)
+          (variables.pod && request.operation == 'CREATE')) ? variables.helper != '' && variables.helperName :
+        ((request.name.endsWith('-shell') && size(request.name) <= 46 &&
+          !request.name.contains('-agent-')) || variables.agentPod)
       message: "this isn't part of one of your helpers"
     - expression: >-
         !variables.written ||
-        object.metadata.?ownerReferences.orValue([]).exists(r, r.kind == 'Session' &&
-          r.apiVersion.startsWith('agents.tinysystems.io/') && r.name == variables.helper)
+        (size(object.metadata.?ownerReferences.orValue([])) == 1 &&
+         object.metadata.ownerReferences.all(r, r.kind == 'Session' &&
+           r.apiVersion.startsWith('agents.tinysystems.io/') && r.name == variables.helper &&
+           r.?controller.orValue(false)))
       message: "this isn't part of one of your helpers"
     # One pod per helper, and the labels that make it one: the fence and
     # the namespace's Services pick pods by these.
@@ -940,8 +957,15 @@ spec:
         !variables.newPods ||
         variables.spec.?volumes.orValue([]).all(v,
           has(v.emptyDir) || has(v.configMap) || has(v.downwardAPI) ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.endsWith('-workspace')) ||
-          (has(v.projected) && v.projected.?sources.orValue([]).all(s, !has(s.secret))))
+          (has(v.persistentVolumeClaim) &&
+            v.persistentVolumeClaim.claimName == variables.helper + '-workspace') ||
+          (has(v.projected) && v.projected.?sources.orValue([]).all(s,
+            has(s.configMap) || has(s.downwardAPI) || has(s.clusterTrustBundle) ||
+            has(s.serviceAccountToken))))
+      message: "only the owner can start helpers with that"
+    # No token the cluster takes: the service account's own isn't mounted.
+    - expression: >-
+        !variables.newPods || variables.spec.?automountServiceAccountToken.orValue(true) == false
       message: "only the owner can start helpers with that"
     - expression: >-
         !variables.newPods ||
@@ -956,7 +980,7 @@ spec:
           !c.?securityContext.?privileged.orValue(false) &&
           c.?securityContext.?capabilities.?drop.orValue([]).exists(d, d == 'ALL') &&
           c.?securityContext.?capabilities.?add.orValue([]).all(a, a == 'CHOWN') &&
-          c.?securityContext.?seccompProfile.?type.orValue('') != 'Unconfined' &&
+          c.?securityContext.?seccompProfile.?type.orValue('') in ['', 'RuntimeDefault'] &&
           c.?securityContext.?appArmorProfile.?type.orValue('') != 'Unconfined' &&
           !c.?securityContext.?seLinuxOptions.hasValue() &&
           c.?securityContext.?procMount.orValue('Default') == 'Default' &&
@@ -965,7 +989,8 @@ spec:
       message: "only the owner can start helpers with that"
     - expression: >-
         !variables.newPods ||
-        variables.spec.?containers.orValue([]).all(c, c.?securityContext.?runAsNonRoot.orValue(false))
+        (variables.spec.?containers.orValue([]).all(c, c.?securityContext.?runAsNonRoot.orValue(false)) &&
+         variables.spec.?initContainers.orValue([]).all(c, c.?restartPolicy.orValue('') != 'Always'))
       message: "only the owner can start helpers with that"
     - expression: >-
         !variables.newPods ||
@@ -983,6 +1008,8 @@ spec:
         (!has(variables.spec.nodeName) && !has(variables.spec.affinity) &&
          size(variables.spec.?nodeSelector.orValue({})) == 0 &&
          !variables.spec.?priorityClassName.orValue('').startsWith('system-') &&
+         (!variables.deployment || variables.spec.?priorityClassName.orValue('') == '') &&
+         size(variables.spec.?resourceClaims.orValue([])) == 0 &&
          variables.spec.?tolerations.orValue([]).all(t, variables.pod &&
            t.?key.orValue('') in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] &&
            t.?effect.orValue('') == 'NoExecute'))
@@ -1001,8 +1028,9 @@ spec:
 # is sound because tiny-session-name keeps "-agent-" out of names). A
 # member touches only her own: create, change, delete, scale, open a
 # shell or files in it. The one thing she may do to someone else's is
-# wake it to deliver a request while it is open for collaboration: one
-# replica, its pods exactly as they were.
+# wake it to deliver a request while it is open for collaboration and
+# not paused: through its scale, to one replica, and nothing else. Its
+# variables repeat tiny-member-workload's: keep the two in step.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -1071,9 +1099,10 @@ spec:
     - expression: >-
         request.resource.resource != 'deployments' ||
         request.name != params.metadata.name + '-agent' || variables.mine ||
-        (request.operation == 'UPDATE' && variables.sub == '' &&
+        (request.operation == 'UPDATE' && variables.sub == 'scale' &&
           params.spec.?collaboration.?open.orValue(false) &&
-          object.spec.template == oldObject.spec.template && object.spec.replicas == 1)
+          params.metadata.?annotations[?'tinysystems.io/paused'].orValue('') != 'true' &&
+          object.spec.?replicas.orValue(0) == 1)
       message: "this is someone else's helper"
     - expression: >-
         request.resource.resource != 'persistentvolumeclaims' ||

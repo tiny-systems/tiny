@@ -20,6 +20,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -869,6 +870,11 @@ func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) 
 		}
 		route = r
 	}
+	if replicas > 0 && !reshape {
+		// A member waking someone else's open helper: through its scale,
+		// the one thing the greenhouse lets her change on it.
+		return s.scaleOnly(ctx, depName, replicas)
+	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		dep := &appsv1.Deployment{}
 		if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: depName}, dep); err != nil {
@@ -883,6 +889,20 @@ func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) 
 			workload.RefreshEgress(route, s.Kube.Namespace, &dep.Spec.Template.Spec)
 		}
 		return s.Kube.Client.Update(ctx, dep)
+	})
+}
+
+// scaleOnly sets a Deployment's replica count through its scale
+// subresource, touching nothing else.
+func (s *Store) scaleOnly(ctx context.Context, depName string, replicas int32) error {
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: s.Kube.Namespace, Name: depName}}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		sc := &autoscalingv1.Scale{}
+		if err := s.Kube.Client.SubResource("scale").Get(ctx, dep, sc); err != nil {
+			return err
+		}
+		sc.Spec.Replicas = replicas
+		return s.Kube.Client.SubResource("scale").Update(ctx, dep, client.WithSubResourceBody(sc))
 	})
 }
 
