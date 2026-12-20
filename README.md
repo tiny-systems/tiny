@@ -440,7 +440,13 @@ create keys or members, or touch another person's helpers (update, delete,
 exec, attach, shell). Her own pods can't mount secrets, run privileged or on
 the host, carry a service-account token, or use another service account.
 Her helper names carry the prefix `m-<member>--`; only she can create names
-under it.
+under it. A card that runs something when allowed comes only from a helper,
+for that helper's owner: her key can't make one, so it can't put an act in
+front of the owner that would run with the owner's key. Her helpers go with
+everything they run: she can't delete one (or its Deployment) in a way that
+leaves its pods running. `tiny questions` says in plain words what allowing
+each card does (start a helper, open a port, turn on the file store, run or
+grow a playbook, post a comment).
 
 What to know:
 

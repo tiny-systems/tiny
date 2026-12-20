@@ -402,8 +402,12 @@ func (s *Store) openRequest(ctx context.Context, p requests.DraftParams, m agent
 		return s.Kube.Client.Status().Update(ctx, r)
 	})
 	if err != nil {
-		// A request with no first message is no request.
-		_ = s.Kube.Client.Delete(ctx, &agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}})
+		// A request with no first message is no request. A member's key
+		// may take away exactly this: hers, never sent.
+		derr := s.Kube.Client.Delete(ctx, &agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}})
+		if derr != nil && !apierrors.IsNotFound(derr) {
+			return nil, fmt.Errorf("%w (and the empty request %s it left couldn't be taken away: %v)", err, key.Name, derr)
+		}
 		return nil, err
 	}
 	return r, nil

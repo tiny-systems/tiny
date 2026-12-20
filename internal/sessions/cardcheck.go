@@ -25,6 +25,14 @@ var ErrUnverifiedCard = errors.New("this card can't be checked against a helper 
 // from a helper; the greenhouse holds a live helper's cards to this
 // (tiny-session-question), but can't for one whose helper is gone. A
 // client shows a card that fails this without its action buttons.
+//
+// Who made the card isn't checked here, because Kubernetes records no
+// creator a client could trust, and none is needed: admission decides it.
+// A member's key can't make a card that acts at all, nor one naming a
+// helper of someone else's (tiny-member-questions); a helper's pod makes
+// cards only in its own helper's name, for its owner (tiny-session-card,
+// tiny-session-question). Every other identity that can make a card (the
+// owner, a runner) could carry out the act itself with its own key.
 func (s *Store) VerifyCard(ctx context.Context, q *agentsv1.Question) error {
 	name := q.Spec.Session.Name
 	if name == "" || (q.Spec.Session.Kind != "" && q.Spec.Session.Kind != kindSession) {

@@ -503,10 +503,11 @@ func (s *Store) commentToPost(ctx context.Context, lead string) (PR, string, err
 	return pr, body, err
 }
 
-// DescribeAction says what answering allow to a playbook question will do,
-// computed from the action and the cluster, not from the text the agent
-// wrote on the card. Clients show this next to the card; it's empty for
-// other actions.
+// DescribeAction says what answering allow to a card will do, computed
+// from the action and the cluster, not from the text the agent wrote on
+// the card. Clients show this next to the card; it's empty for a card
+// that does nothing but take an answer (and for a request draft, whose
+// card shows the message itself).
 func (s *Store) DescribeAction(ctx context.Context, q *agentsv1.Question) (string, error) {
 	if q.Spec.Action == nil {
 		return "", nil
@@ -533,6 +534,12 @@ func (s *Store) DescribeAction(ctx context.Context, q *agentsv1.Question) (strin
 			return "", err
 		}
 		return fmt.Sprintf("Post this comment on PR %s with your GitHub account:\n\n%s", pr, body), nil
+	case agentsv1.ActionCreateSession:
+		return describeCreateSession(prm)
+	case agentsv1.ActionExposePort:
+		return describeExposePort(prm)
+	case agentsv1.ActionEnableFeature:
+		return describeEnableFeature(prm["feature"])
 	}
 	return "", nil
 }

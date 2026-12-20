@@ -538,8 +538,10 @@ func TestMemberKeyFile(t *testing.T) {
 	r.seedHelpers(t)
 	r.seedWorkloads(t)
 	r.seedHerPod(t)
+	r.seedHeld(t)
 	ctx := context.Background()
-	for _, row := range append(append(memberKeyRows, memberWorkloadRows...), memberTokenRows...) {
+	rows := append(append(append(memberKeyRows, memberWorkloadRows...), memberTokenRows...), memberPremergeRows...)
+	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			eventually(t, func() error { return row.do(ctx, r) }, row.want)
 		})
@@ -722,6 +724,19 @@ func TestMemberCanWorkOnHers(t *testing.T) {
 				Title: "t",
 			}})
 	})
+	// What the app does when a new request's first message can't be
+	// written: hers, never sent, so she may take it away.
+	works(t, "take away her request that was never sent", func() error {
+		return r.c.Delete(ctx, &agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "her-ask"}})
+	})
+	// A card with nothing to run, about her own helper or none: a
+	// playbook run's vote.
+	works(t, "ask the owner about her helper", func() error {
+		return r.c.Create(ctx, r.card(r.p("hers"), nil))
+	})
+	works(t, "ask the owner about nothing in particular", func() error {
+		return r.c.Create(ctx, r.card("", nil))
+	})
 
 	works(t, "write her side of a request", func() error {
 		req := &agentsv1.Request{}
@@ -824,7 +839,9 @@ func TestMemberRequestFlow(t *testing.T) {
 	}, "this is someone else's helper")
 
 	cards := 0
-	// turn has the person answer a card her helper (or his) drafted.
+	// turn has the person answer a card her helper (or his) drafted. The
+	// helper's sidecar makes the card (here the owner's key stands in for
+	// it): a member's key can't make a card that acts.
 	turn := func(store *sessions.Store, c client.Client, person string, p requests.DraftParams) {
 		t.Helper()
 		cards++
@@ -835,7 +852,7 @@ func TestMemberRequestFlow(t *testing.T) {
 				Session: agentsv1.SessionRef{Name: p.Session},
 				Action:  &agentsv1.QuestionAction{Type: agentsv1.ActionSendRequest, Params: p.Map()},
 			}}
-		if err := c.Create(ctx, q); err != nil {
+		if err := r.admin.Create(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.Answer(ctx, name, p.Drafts[0].Label); err != nil {

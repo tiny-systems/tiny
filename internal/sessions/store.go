@@ -1150,7 +1150,7 @@ func (s *Store) LoadSettings(ctx context.Context) (NamespaceSettings, error) {
 	if err == nil {
 		out.Zot = cm.Data["zot"] == trueWord
 		out.ZotNodeTrust = cm.Data["zotNodeTrust"] == trueWord
-		out.Minio = cm.Data["minio"] == trueWord
+		out.Minio = cm.Data[featureMinio] == trueWord
 		out.Web = cm.Data["web"] == trueWord
 		out.Egress = cm.Data[keyEgress] == trueWord
 		out.EgressProxy = cm.Data[keyEgressProxy] == trueWord
@@ -1207,7 +1207,7 @@ func (s *Store) SaveSettings(ctx context.Context, ns NamespaceSettings) error {
 		Data: map[string]string{
 			"zot":          boolWord(ns.Zot),
 			"zotNodeTrust": boolWord(ns.ZotNodeTrust),
-			"minio":        boolWord(ns.Minio),
+			featureMinio:   boolWord(ns.Minio),
 			"web":          boolWord(ns.Web),
 			keyEgress:      boolWord(ns.Egress),
 			keyEgressProxy: boolWord(ns.EgressProxy),

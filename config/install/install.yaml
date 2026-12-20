@@ -98,7 +98,7 @@ rules:
     verbs: ["get", "update", "patch"]
   - apiGroups: ["agents.tinysystems.io"]
     resources: ["requests"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["agents.tinysystems.io"]
     resources: ["requests/status"]
     verbs: ["get", "update", "patch"]
@@ -314,6 +314,51 @@ spec:
   policyName: tiny-session-card
   validationActions: ["Deny"]
 ---
+# The cards a member's key makes: a question with no act in it (a
+# playbook run's vote for its people), about one of her own helpers if
+# any. A card that runs something when allowed comes only from a helper's
+# own pod, addressed to that helper's owner (tiny-session-question): one
+# from her key could name the owner's helper and put an act in front of
+# him that would run with his key. Her helpers' names start with
+# m-<her name>-- (tiny-member-names), so a name she gives is hers.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-questions
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["questions"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: prefix
+      expression: >-
+        'm-' + request.userInfo.username.substring(size('system:serviceaccount:' + request.namespace +
+          ':tiny-member-')) + '--'
+  validations:
+    - expression: "!has(object.spec.action)"
+      message: "only a helper can ask for something to be done"
+    - expression: >-
+        object.spec.?session.?name.orValue('') == '' ||
+        (variables.prefix.matches('^m-[a-z][a-z0-9]*(-[a-z0-9]+)*--$') &&
+         object.spec.session.name.startsWith(variables.prefix))
+      message: "this is someone else's helper"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-questions
+spec:
+  policyName: tiny-member-questions
+  validationActions: ["Deny"]
+---
 # What makes the pod-name check above sound: a Session's pod is
 # <name>-agent-<hash>-<suffix>, and Kubernetes cuts generated pod names
 # past 63 characters. Names of at most 40 characters are never cut, and a
@@ -490,7 +535,7 @@ spec:
       - apiGroups: ["agents.tinysystems.io"]
         apiVersions: ["*"]
         resources: ["requests"]
-        operations: ["CREATE", "UPDATE"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
   matchConditions:
     - name: tiny-member-identity
       expression: >-
@@ -551,6 +596,17 @@ spec:
         (request.?options.?propagationPolicy.orValue('') != 'Orphan' &&
          !request.?options.?orphanDependents.orValue(false))
       message: "a helper goes with everything it runs"
+    # Nor can she make it hold on to them: no finalizer she adds (an
+    # "orphan" one would leave its pods running when it goes), and none
+    # there when she takes it away. (Someone else's helper she can't
+    # change or take away at all; the rules below say so.)
+    - expression: >-
+        !variables.session || (request.operation != 'CREATE' && !variables.mine) ||
+        (request.operation == 'CREATE' ? size(object.metadata.?finalizers.orValue([])) == 0 :
+         request.operation == 'UPDATE' ?
+           object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) :
+           !('orphan' in oldObject.metadata.?finalizers.orValue([])))
+      message: "a helper goes with everything it runs"
     - expression: >-
         !variables.session || request.operation != 'CREATE' ||
         object.spec.?owner.orValue('') == request.userInfo.username
@@ -584,7 +640,7 @@ spec:
     # A request is hers when one of its ends is her helper; on a change it
     # must have been hers before as well as after.
     - expression: >-
-        !variables.isRequest ||
+        !variables.isRequest || request.operation == 'DELETE' ||
         ([object.spec.from.?owner.orValue(''), object.spec.to.?owner.orValue('')]
           .exists(o, o == request.userInfo.username) &&
          (request.operation == 'CREATE' ||
@@ -600,6 +656,13 @@ spec:
           .exists(o, o == request.userInfo.username) ||
         object.spec == oldObject.spec
       message: "a request's sides can't be changed"
+    # She takes away only a request she started that never got its first
+    # message: what the app does when writing that message fails.
+    - expression: >-
+        !variables.isRequest || request.operation != 'DELETE' ||
+        (oldObject.spec.from.?owner.orValue('') == request.userInfo.username &&
+         size(oldObject.?status.?messages.orValue([])) == 0)
+      message: "only a request of yours that was never sent can be taken away"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -718,6 +781,9 @@ spec:
   validations:
     - expression: "variables.appended"
       message: "a request's thread only grows, one message at a time"
+    # requests.MaxOptions: a card shows at most four.
+    - expression: "!variables.appended || size(variables.m.?options.orValue([])) <= 4"
+      message: "a message carries at most 4 options"
     - expression: >-
         !variables.appended ||
         (((variables.m.side == 'from' && object.spec.from.?owner.orValue('') == request.userInfo.username) ||
@@ -1085,6 +1151,18 @@ spec:
     - expression: >-
         !(variables.sub in ['exec', 'attach']) || object.?container.orValue('') != 'tiny-mcp'
       message: "only the owner can open that"
+    # Her helper's Deployment goes with its pods: no finalizer she adds
+    # (an "orphan" one would leave them running when it goes), none there
+    # when she takes it away, and no taking it away that leaves them.
+    - expression: >-
+        !variables.deployment ||
+        (request.operation == 'CREATE' ? size(object.metadata.?finalizers.orValue([])) == 0 :
+         request.operation == 'UPDATE' ?
+           object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([])) :
+           (request.?options.?propagationPolicy.orValue('') != 'Orphan' &&
+            !request.?options.?orphanDependents.orValue(false) &&
+            !('orphan' in oldObject.metadata.?finalizers.orValue([]))))
+      message: "a helper goes with everything it runs"
     # A pod she takes away goes in the default grace at most.
     - expression: >-
         request.operation != 'DELETE' || request.?options.?gracePeriodSeconds.orValue(0) <= 30
