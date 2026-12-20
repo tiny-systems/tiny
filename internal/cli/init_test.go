@@ -32,4 +32,12 @@ func TestInitRecordsTheHelperSidecar(t *testing.T) {
 	if got := cm.Data[settings.KeyHelperSidecar]; got != workload.DefaultSidecarImage() {
 		t.Fatalf("recorded %q, want %q", got, workload.DefaultSidecarImage())
 	}
+	// And labels the namespace (it wasn't): the member sandbox binds there.
+	ns := &corev1.Namespace{}
+	if err := c.Get(t.Context(), client.ObjectKey{Name: "agents"}, ns); err != nil {
+		t.Fatal(err)
+	}
+	if ns.Labels[settings.RuntimeLabel] != "true" {
+		t.Fatalf("namespace labels %v, want %s=true", ns.Labels, settings.RuntimeLabel)
+	}
 }

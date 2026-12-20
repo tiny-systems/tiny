@@ -1010,6 +1010,16 @@ spec:
   paramRef:
     name: tiny-settings
     parameterNotFoundAction: Deny
+  # Bindings are cluster-wide and params are looked up before the
+  # policy's matchConditions, so with Deny and no namespace scope every
+  # pod in a namespace without tiny-settings (kube-system's included) is
+  # refused, for everyone. Only greenhouses: namespaces tiny labelled
+  # once their tiny-settings existed (settings.RuntimeLabel). Members
+  # can't change namespace labels.
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        tinysystems.io/runtime: "true"
   validationActions: ["Deny"]
 ---
 # A member's helper reaches MCP servers only at hosts the owner already

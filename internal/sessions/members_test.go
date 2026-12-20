@@ -18,6 +18,7 @@ import (
 
 	"github.com/tiny-systems/tiny/internal/kube"
 	"github.com/tiny-systems/tiny/internal/roles"
+	"github.com/tiny-systems/tiny/internal/settings"
 )
 
 // memberStore is a fake greenhouse that knows ServiceAccounts and RBAC.
@@ -29,7 +30,11 @@ func memberStore(t *testing.T) *Store {
 			t.Fatal(err)
 		}
 	}
-	c := clientfake.NewClientBuilder().WithScheme(scheme).Build()
+	// A greenhouse after tiny init: its namespace and its switchboard.
+	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "bp"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: settings.Name}},
+	).Build()
 	return &Store{Kube: &kube.Client{Client: c, Namespace: "bp", RESTConfig: &rest.Config{Host: "https://h"}}}
 }
 
@@ -173,6 +178,14 @@ func TestAddMemberMakesAKey(t *testing.T) {
 		rb.Subjects[0].Name != "tiny-member-yuliya" || rb.Subjects[0].Namespace != "bp" {
 		t.Errorf("binding = %+v", rb)
 	}
+	// Her key holds only where the member sandbox binds: a labelled namespace.
+	ns := &corev1.Namespace{}
+	if err := c.Get(t.Context(), client.ObjectKey{Name: "bp"}, ns); err != nil {
+		t.Fatal(err)
+	}
+	if ns.Labels[settings.RuntimeLabel] != "true" {
+		t.Errorf("namespace labels %v, want %s=true", ns.Labels, settings.RuntimeLabel)
+	}
 
 	if _, err := s.AddMember(t.Context(), "yuliya"); err == nil || err.Error() != "yuliya already has a key; take it back first" {
 		t.Errorf("second key = %v", err)
@@ -185,5 +198,23 @@ func TestAddMemberMakesAKey(t *testing.T) {
 		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-yuliya"}, o); !apierrors.IsNotFound(err) {
 			t.Errorf("%T after RemoveMember: %v", o, err)
 		}
+	}
+}
+
+// TestAddMemberNeedsTheSwitchboard: no key where tiny-settings is missing:
+// the namespace can't be labelled for the member sandbox, so a key there
+// would hold without it.
+func TestAddMemberNeedsTheSwitchboard(t *testing.T) {
+	s := memberStore(t)
+	if err := s.Kube.Client.Delete(t.Context(),
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: settings.Name}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddMember(t.Context(), "yuliya"); err == nil || !strings.Contains(err.Error(), "tiny init") {
+		t.Fatalf("AddMember without tiny-settings = %v, want a refusal naming tiny init", err)
+	}
+	err := s.Kube.Client.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-yuliya"}, &corev1.ServiceAccount{})
+	if !apierrors.IsNotFound(err) {
+		t.Errorf("service account after a refused key: %v", err)
 	}
 }

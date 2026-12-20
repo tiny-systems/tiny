@@ -104,6 +104,9 @@ func Init(ctx context.Context, cfg *rest.Config, namespace string, o Options) er
 	if err := store.RecordHelperSidecar(ctx); err != nil {
 		return err
 	}
+	if err := store.MarkGreenhouse(ctx); err != nil {
+		return err
+	}
 	if o.EgressProxy {
 		set, err := store.LoadSettings(ctx)
 		if err != nil {

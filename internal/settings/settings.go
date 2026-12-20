@@ -20,6 +20,16 @@ import (
 // Name is the ConfigMap every piece of tiny agrees to look at.
 const Name = "tiny-settings"
 
+// RuntimeLabel marks a namespace tiny's runtime serves: a greenhouse,
+// with its switchboard in place. Admission policy bindings that refuse
+// when tiny-settings is missing (parameterNotFoundAction Deny) select
+// namespaces by it, so a namespace tiny never touched (kube-system, any
+// other team's) is never refused for lacking tiny-settings. Every path
+// that installs or upgrades the runtime sets it once tiny-settings
+// exists (sessions.Store.MarkGreenhouse); a member can't change it
+// (members may not patch namespaces).
+const RuntimeLabel = "tinysystems.io/runtime"
+
 // on is the switchboard's true value.
 const on = "true"
 

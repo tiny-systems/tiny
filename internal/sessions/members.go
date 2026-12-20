@@ -41,6 +41,11 @@ func (s *Store) AddMember(ctx context.Context, name string) (MemberKey, error) {
 	if err := roles.ValidMemberName(name); err != nil {
 		return MemberKey{}, err
 	}
+	// The member sandbox binds to labelled namespaces only: a key is
+	// never handed out where it wouldn't hold.
+	if err := s.MarkGreenhouse(ctx); err != nil {
+		return MemberKey{}, err
+	}
 	ns, c := s.Kube.Namespace, s.Kube.Client
 	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{
 		Namespace: ns, Name: roles.MemberPrefix + name,

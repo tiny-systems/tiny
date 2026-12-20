@@ -187,6 +187,10 @@ func initNamespace(ctx context.Context, store *sessions.Store) error {
 	if err := store.RecordHelperSidecar(ctx); err != nil {
 		return err
 	}
+	// Labelled once its switchboard exists: the member sandbox binds here.
+	if err := store.MarkGreenhouse(ctx); err != nil {
+		return err
+	}
 	// Add-ons already switched on get this CLI's spec for them — the only
 	// upgrade path, since nothing runs to do it later.
 	if err := store.ReapplyAddons(ctx); err != nil {

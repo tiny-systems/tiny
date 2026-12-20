@@ -95,6 +95,9 @@ func ensureRuntime(ctx context.Context, k *kube.Client) error {
 		if err := store.RecordHelperSidecar(ctx); err != nil {
 			return err
 		}
+		if err := store.MarkGreenhouse(ctx); err != nil {
+			return err
+		}
 	}
 	return nil
 }

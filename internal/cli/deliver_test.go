@@ -28,6 +28,7 @@ func deliverStore(t *testing.T, username string, objs ...client.Object) (*sessio
 		}
 	}
 	objs = append(objs,
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "agents"}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: settings.Name},
 			Data: map[string]string{"egress": "true", "egressProxy": "true",
 				settings.KeyFederationRule: "r", settings.KeyFederationOrganization: "o"}},
