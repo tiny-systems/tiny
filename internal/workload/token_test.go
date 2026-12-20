@@ -1,9 +1,12 @@
 package workload
 
 import (
+	"context"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/tiny-systems/tiny/internal/roles"
 	"github.com/tiny-systems/tiny/internal/settings"
@@ -213,6 +216,26 @@ func checkTokenMounts(t *testing.T, who string, spec corev1.PodSpec, tokens map[
 		}
 		if mounts != (c.Name == sidecarContainer) {
 			t.Errorf("%s: container %s mounts the API token: %v", who, c.Name, mounts)
+		}
+	}
+}
+
+// Every client builds helpers with the sidecar tiny init recorded; a
+// person's own override still wins.
+func TestHelpersRunTheRecordedSidecar(t *testing.T) {
+	for _, tc := range []struct {
+		data map[string]string
+		want string
+	}{
+		{nil, DefaultSidecarImage()},
+		{map[string]string{settings.KeyHelperSidecar: "ghcr.io/tiny-systems/controller:0.2.1"}, "ghcr.io/tiny-systems/controller:0.2.1"},
+		{map[string]string{settings.KeyHelperSidecar: "ghcr.io/tiny-systems/controller:0.2.1",
+			"sidecarImage": "registry.local/controller:dev"}, "registry.local/controller:dev"},
+	} {
+		c := clientfake.NewClientBuilder().WithScheme(workspaceScheme(t)).WithObjects(
+			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: settings.Name}, Data: tc.data}).Build()
+		if got := ResolveImages(context.Background(), c, "ns").Sidecar; got != tc.want {
+			t.Errorf("%v: sidecar %q, want %q", tc.data, got, tc.want)
 		}
 	}
 }

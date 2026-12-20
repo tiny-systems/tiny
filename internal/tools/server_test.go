@@ -245,6 +245,10 @@ func TestAttentionTracksTheTurn(t *testing.T) {
 // answer back.
 func TestPermissionQuestionAndAnswer(t *testing.T) {
 	s := testServer(t)
+	if err := s.Client.Create(context.Background(), &tinyv1.Session{
+		ObjectMeta: metav1.ObjectMeta{Name: sessionName, Namespace: "agents"}}); err != nil {
+		t.Fatal(err)
+	}
 	h := s.Handler()
 	t.Setenv("TINY_SESSION_NAME", sessionName)
 

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -38,8 +40,11 @@ const (
 func (s *Server) relay() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, relayPrefix)
-		me := s.sessionFor(r.Context()).Name
-		if me == "" || strings.Contains(path, "/.") || strings.Contains(path, "//") {
+		// Only in a helper's own pod (sidecar mode, its name from the
+		// pod spec), and only for that pod: a standalone serve has
+		// someone's credentials and knows callers by address alone.
+		me := os.Getenv("TINY_SESSION_NAME")
+		if me == "" || !loopback(r) || strings.Contains(path, "/.") || strings.Contains(path, "//") {
 			relayRefuse(w, "this helper can't do that")
 			return
 		}
@@ -52,6 +57,12 @@ func (s *Server) relay() http.Handler {
 			relayRefuse(w, "this helper can't do that")
 		}
 	})
+}
+
+// loopback reports whether the call comes from this pod itself.
+func loopback(r *http.Request) bool {
+	ip := net.ParseIP(remoteIP(r))
+	return ip != nil && ip.IsLoopback()
 }
 
 // relaySession: <ns>/sessions, <ns>/sessions/<name>, <ns>/sessions/<me>/status.

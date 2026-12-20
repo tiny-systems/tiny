@@ -19,6 +19,7 @@ import (
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 	"github.com/tiny-systems/tiny/internal/kube"
 	"github.com/tiny-systems/tiny/internal/roles"
+	"github.com/tiny-systems/tiny/internal/settings"
 	"github.com/tiny-systems/tiny/internal/tools"
 	"github.com/tiny-systems/tiny/internal/workload"
 )
@@ -39,17 +40,7 @@ func TestHelperTokenKeepsToItsOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	podCfg := rest.CopyConfig(g.cfg)
-	podCfg.Impersonate = rest.ImpersonationConfig{
-		UserName: "system:serviceaccount:bp:tiny-session",
-		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:bp", "system:authenticated"},
-		Extra:    map[string][]string{"authentication.kubernetes.io/pod-name": {"s-a-agent-6d4f9c7b8-x2k9p"}},
-	}
-	k, err := kube.NewClientFromConfig(podCfg, "bp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pod := k.Client
+	pod := helperPod(t, g, "s-a")
 	card := func(session string, for_ ...string) *agentsv1.Question {
 		return &agentsv1.Question{ObjectMeta: metav1.ObjectMeta{GenerateName: "q-", Namespace: "bp"},
 			Spec: agentsv1.QuestionSpec{Text: "x", Session: agentsv1.SessionRef{Name: session, Kind: "Session"}, For: for_}}
@@ -68,6 +59,33 @@ func TestHelperTokenKeepsToItsOwner(t *testing.T) {
 	}
 	if err := pod.Create(ctx, card("s-a", "system:admin"), client.DryRunAll); err != nil {
 		t.Errorf("a card for its own owner: %v", err)
+	}
+	// A pod whose Session is gone still speaks only for itself.
+	gone := helperPod(t, g, "gone")
+	if err := gone.Create(ctx, card("s-a", "system:admin"), client.DryRunAll); err == nil ||
+		!strings.Contains(err.Error(), cardsToOwner) {
+		t.Errorf("a card in a live helper's name from a gone helper's pod: %v", err)
+	}
+	if err := gone.Create(ctx, card("gone"), client.DryRunAll); err != nil {
+		t.Errorf("a gone helper's card in its own name: %v", err)
+	}
+	// A helper with no owner yet addresses its cards to nobody.
+	if err := g.admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Name: "s-u", Namespace: "bp"},
+		Spec: agentsv1.SessionSpec{Task: "t"}}); err != nil {
+		t.Fatal(err)
+	}
+	unowned := helperPod(t, g, "s-u")
+	eventually(t, func() error { return unowned.Create(ctx, card("s-u", yuliya), client.DryRunAll) }, cardsToOwner)
+	if err := unowned.Create(ctx, card("s-u"), client.DryRunAll); err != nil {
+		t.Errorf("an unowned helper's unaddressed card: %v", err)
+	}
+	// tiny init recorded the sidecar every helper here runs.
+	cm := &corev1.ConfigMap{}
+	if err := g.admin.Get(ctx, key(settings.Name), cm); err != nil {
+		t.Fatal(err)
+	}
+	if got := cm.Data[settings.KeyHelperSidecar]; got != workload.DefaultSidecarImage() {
+		t.Errorf("recorded sidecar %q, want %q", got, workload.DefaultSidecarImage())
 	}
 
 	// Its own status only.
@@ -94,6 +112,7 @@ func TestHelperTokenKeepsToItsOwner(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet,
 			"/kube/apis/agents.tinysystems.io/v1alpha1/namespaces/bp/sessions"+path, nil)
+		req.RemoteAddr = "127.0.0.1:40000"
 		h.ServeHTTP(w, req)
 		return w
 	}
@@ -114,6 +133,23 @@ func TestHelperTokenKeepsToItsOwner(t *testing.T) {
 	if _, err := tools.CardForTest(ctx, srv, "deploy?"); err != nil {
 		t.Errorf("ask_human from s-a: %v", err)
 	}
+}
+
+// helperPod is a client with the token a pod of helper name holds: the
+// session's service account, with the pod name its bound token carries.
+func helperPod(t *testing.T, g *greenhouse, name string) client.Client {
+	t.Helper()
+	cfg := rest.CopyConfig(g.cfg)
+	cfg.Impersonate = rest.ImpersonationConfig{
+		UserName: "system:serviceaccount:bp:tiny-session",
+		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:bp", "system:authenticated"},
+		Extra:    map[string][]string{"authentication.kubernetes.io/pod-name": {name + "-agent-6d4f9c7b8-x2k9p"}},
+	}
+	k, err := kube.NewClientFromConfig(cfg, "bp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k.Client
 }
 
 // helperPodName is a pod of her helper "hers", as the ReplicaSet names it.
@@ -208,6 +244,9 @@ var memberTokenRows = []struct {
 	}), startsWith},
 	{"run her own program with the sidecar's token", narrowX(func(d *appsv1.Deployment) {
 		sidecarOf(d).Image = "busybox"
+	}), startsWith},
+	{"run an older sidecar", narrowX(func(d *appsv1.Deployment) {
+		sidecarOf(d).Image = "ghcr.io/tiny-systems/controller:0.1.0"
 	}), startsWith},
 	{"run another program of the sidecar's image", narrowX(func(d *appsv1.Deployment) {
 		sidecarOf(d).Command = []string{"/tiny-cli"}

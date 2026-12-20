@@ -144,6 +144,10 @@ const (
 	KeyRuntimeClass             = "runtimeClass"
 	KeyMCPServers               = "mcpServers"
 	KeyOwner                    = "owner"
+	// KeyHelperSidecar is the tiny-mcp image this greenhouse's helpers
+	// run, recorded by tiny init: every client builds helpers with it, and
+	// a member's helper may run no other (tiny-member-sandbox).
+	KeyHelperSidecar = "helperSidecarImage"
 )
 
 // Load reads the switchboard; a missing ConfigMap is all-off, not an error.

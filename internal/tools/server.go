@@ -516,7 +516,11 @@ func (s *Server) createQuestion(ctx context.Context, spec tinyv1.QuestionSpec) (
 	// A helper's cards go to its own owner, and only they can answer
 	// (tiny-session-question holds a helper's token to it).
 	if len(spec.For) == 0 && spec.Session.Name != "" && spec.Session.Name == s.sessionFor(ctx).Name {
-		if me, err := s.self(ctx); err == nil && me.Spec.Owner != "" {
+		me, err := s.self(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("create question: %w", err)
+		}
+		if me.Spec.Owner != "" {
 			q.Spec.For = []string{me.Spec.Owner}
 		}
 	}

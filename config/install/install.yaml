@@ -225,10 +225,12 @@ spec:
   validationActions: ["Deny"]
 ---
 # A helper's cards go to its own owner. Every card a helper's pod makes
-# names that helper as its session and, when the helper has an owner, is
-# addressed to that owner alone, so nobody else can answer it and a
-# helper can't put a card in front of another person. Evaluated once per
-# Session: the one whose pod the caller is decides.
+# names that helper as its session and is addressed to that helper's owner
+# alone (a helper with no owner yet addresses none), so nobody else can
+# answer it and a helper can't put a card in front of another person.
+# Evaluated once per Session: the one whose pod the caller is decides.
+# tiny-session-card below holds the session name to the caller's pod even
+# when its Session is gone.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -257,8 +259,8 @@ spec:
             p.startsWith(params.metadata.name + '-agent-') &&
             p.substring(size(params.metadata.name) + 7).matches('^[a-z0-9]+-[a-z0-9]+$')) ||
           (object.spec.?session.?name.orValue('') == params.metadata.name &&
-           (params.spec.?owner.orValue('') == '' ||
-            object.spec.?for.orValue([]) == [params.spec.owner])))
+           object.spec.?for.orValue([]) ==
+             (params.spec.?owner.orValue('') == '' ? [] : [params.spec.owner])))
       message: "a helper's cards go to its own owner"
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -273,6 +275,43 @@ spec:
     # ask; Deny would refuse every card, people's included (params are
     # looked up before the identity is matched).
     parameterNotFoundAction: Allow
+  validationActions: ["Deny"]
+---
+# A helper's card names the helper whose pod makes it, whether or not its
+# Session is still there (tiny-session-question only sees Sessions that
+# are).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-session-card
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["questions"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: tiny-session-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:') &&
+        request.userInfo.username.endsWith(':tiny-session')
+  validations:
+    - expression: >-
+        'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+        object.spec.?session.?name.orValue('') != '' &&
+        request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(p,
+          p.startsWith(object.spec.session.name + '-agent-') &&
+          p.substring(size(object.spec.session.name) + 7).matches('^[a-z0-9]+-[a-z0-9]+$'))
+      message: "a helper's cards go to its own owner"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-session-card
+spec:
+  policyName: tiny-session-card
   validationActions: ["Deny"]
 ---
 # What makes the pod-name check above sound: a Session's pod is
@@ -746,7 +785,7 @@ spec:
 # (federationAudience, never empty), with one exception: a helper's
 # Deployment may give tiny's own API token (the volume tiny-api-token) to
 # its tiny-mcp sidecar, and only to it, run exactly as tiny runs it (the
-# sidecar's image, args and env, this helper's name, no other mount, no
+# greenhouse's sidecar image, args and env, this helper's name, no other mount, no
 # shared processes). Shell pods and the agent container get none. The
 # service account token the cluster would mount is off:
 # tiny-member-workload requires automountServiceAccountToken false.
@@ -795,9 +834,12 @@ spec:
       expression: >-
         variables.deployment && request.name.endsWith('-agent') ?
           request.name.substring(0, size(request.name) - 6) : ''
+    # The tiny-mcp image this greenhouse's helpers run: a person's
+    # override, else the release tiny init recorded (helperSidecarImage).
     - name: sidecarImage
       expression: >-
-        params.?data.?sidecarImage.orValue('')
+        params.?data.?sidecarImage.orValue('') != '' ? params.data.sidecarImage :
+          params.?data.?helperSidecarImage.orValue('')
   validations:
     - expression: >-
         !variables.session ||
@@ -836,9 +878,7 @@ spec:
          variables.pod.?containers.orValue([]).all(c,
            !c.?volumeMounts.orValue([]).exists(m, m.name == 'tiny-api-token') ||
            (c.name == 'tiny-mcp' &&
-            (c.?image.orValue('').startsWith('ghcr.io/tiny-systems/controller:') ||
-             c.?image.orValue('').startsWith('ghcr.io/tiny-systems/controller@') ||
-             (variables.sidecarImage != '' && c.?image.orValue('') == variables.sidecarImage)) &&
+            variables.sidecarImage != '' && c.?image.orValue('') == variables.sidecarImage &&
             !has(c.command) && c.?args.orValue([]) == ['serve', '--addr=127.0.0.1:8080'] &&
             size(c.?envFrom.orValue([])) == 0 &&
             c.?env.orValue([]).all(e,

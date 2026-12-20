@@ -179,7 +179,7 @@ func TestRequestReplyCardCarriesPendingProposal(t *testing.T) {
 
 func TestRequestReadNotAParty(t *testing.T) {
 	s := requestServer(t, proposedRequest("r-1", "bob-api", "carol-web"))
-	if _, _, err := s.requestRead(context.Background(), nil, RequestReadInput{Request: "r-1"}); err == nil || !strings.Contains(err.Error(), "not yours") {
+	if _, _, err := s.requestRead(context.Background(), nil, RequestReadInput{Request: "r-1"}); err == nil || !strings.Contains(err.Error(), "no request named") {
 		t.Fatalf("want a not-a-party refusal, got %v", err)
 	}
 	if _, _, err := s.requestReply(context.Background(), nil, RequestReplyInput{Request: "r-1", Drafts: oneDraft(tinyv1.IntentComment), Suggested: "Ask"}); err == nil {
@@ -212,7 +212,7 @@ func TestRequestReadRefusesSameNameOtherOwner(t *testing.T) {
 	r.Spec.To.Owner = "carol"
 	s := requestServer(t, r)
 	ctx := context.Background()
-	if _, _, err := s.requestRead(ctx, nil, RequestReadInput{Request: "r-1"}); err == nil || !strings.Contains(err.Error(), "not yours") {
+	if _, _, err := s.requestRead(ctx, nil, RequestReadInput{Request: "r-1"}); err == nil || !strings.Contains(err.Error(), "no request named") {
 		t.Fatalf("want a not-yours refusal, got %v", err)
 	}
 	if _, _, err := s.requestReply(ctx, nil, RequestReplyInput{Request: "r-1", Drafts: oneDraft(tinyv1.IntentAccept), Suggested: "Ask"}); err == nil {

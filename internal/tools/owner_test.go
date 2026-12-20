@@ -123,3 +123,33 @@ func TestAwaitAnswerOnlyOwnQuestions(t *testing.T) {
 		t.Fatalf("await another session's question: %v", err)
 	}
 }
+
+// A card whose helper can't be read isn't sent unaddressed: the lookup's
+// error comes back.
+func TestQuestionNeedsItsHelper(t *testing.T) {
+	s, _ := relayServer(t)
+	t.Setenv("TINY_SESSION_NAME", "gone")
+	if _, err := s.createQuestion(context.Background(), tinyv1.QuestionSpec{Text: "x",
+		Session: s.sessionFor(context.Background())}); err == nil || !strings.Contains(err.Error(), "read this session") {
+		t.Fatalf("a card from a helper that isn't there: %v", err)
+	}
+}
+
+// Someone else's request is refused without naming its parties.
+func TestRequestReadNamesNoStrangers(t *testing.T) {
+	s, c := relayServer(t)
+	r := &tinyv1.Request{ObjectMeta: metav1.ObjectMeta{Name: "r-1", Namespace: relayNS},
+		Spec: tinyv1.RequestSpec{From: tinyv1.RequestParty{Session: "other", Owner: "y"},
+			To: tinyv1.RequestParty{Session: "secret-helper", Owner: "z"}, Kind: tinyv1.RequestQuestion, Title: "t"}}
+	if err := c.Create(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	me, err := s.self(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = s.myRequest(context.Background(), me, "r-1")
+	if err == nil || strings.Contains(err.Error(), "secret-helper") || strings.Contains(err.Error(), "other") {
+		t.Fatalf("refusal: %v", err)
+	}
+}

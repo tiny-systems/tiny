@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,12 +25,18 @@ const relayNS = "agents"
 func relayServer(t *testing.T) (*Server, client.Client) {
 	t.Helper()
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{tinyv1.AddToScheme, appsv1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{tinyv1.AddToScheme, appsv1.AddToScheme, corev1.AddToScheme} {
 		if err := add(scheme); err != nil {
 			t.Fatal(err)
 		}
 	}
-	objs := make([]client.Object, 0, 6)
+	objs := make([]client.Object, 0, 8)
+	// Pods of "me" at a loopback and a pod address, labelled as it: what a
+	// standalone serve would go by.
+	for name, ip := range map[string]string{"me-agent-6d4f9c7b8-aaaaa": "127.0.0.1", "me-agent-6d4f9c7b8-bbbbb": "10.42.0.7"} {
+		objs = append(objs, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: relayNS,
+			Labels: map[string]string{SessionLabel: "me"}}, Status: corev1.PodStatus{PodIP: ip}})
+	}
 	for name, owner := range map[string]string{"me": "m", "peer": "m", "other": "y"} {
 		objs = append(objs,
 			&tinyv1.Session{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: relayNS},
@@ -159,5 +166,38 @@ func TestRelayEmptyOwnerMatchesOnlyEmpty(t *testing.T) {
 	var list tinyv1.SessionList
 	if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Items) != 1 || list.Items[0].Name != "me" {
 		t.Errorf("list = %s", w.Body)
+	}
+}
+
+// The relay serves a helper's own pod only: not a standalone serve (no
+// session of its own, callers known by address), and not a caller from
+// another address.
+func TestRelayOnlyInItsOwnPod(t *testing.T) {
+	s, _ := relayServer(t)
+	req := httptest.NewRequest(http.MethodGet, sessionsPath+"/me", nil)
+	req.RemoteAddr = "10.42.0.7:40000"
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	forbidden(t, "a caller from another pod", w)
+
+	t.Setenv("TINY_SESSION_NAME", "")
+	forbidden(t, "a standalone serve", relayDo(t, s, http.MethodGet, sessionsPath, ""))
+	forbidden(t, "a standalone serve's scale", relayDo(t, s, http.MethodPatch,
+		"/kube/apis/apps/v1/namespaces/"+relayNS+"/deployments/me-agent/scale", `{"spec":{"replicas":5}}`))
+}
+
+// A status write is a merge patch of at most 1 MiB.
+func TestRelayStatusBody(t *testing.T) {
+	s, _ := relayServer(t)
+	req := httptest.NewRequest(http.MethodPatch, sessionsPath+"/me/status", strings.NewReader(`{"status":{}}`))
+	req.RemoteAddr = "127.0.0.1:40000"
+	req.Header.Set("Content-Type", "application/json-patch+json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	forbidden(t, "a JSON patch", w)
+
+	big := `{"status":{"title":"` + strings.Repeat("x", relayBodyMax) + `"}}`
+	if w := relayDo(t, s, http.MethodPatch, sessionsPath+"/me/status", big); w.Code != http.StatusBadRequest {
+		t.Errorf("an oversized body: %d", w.Code)
 	}
 }

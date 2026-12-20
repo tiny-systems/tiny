@@ -157,6 +157,10 @@ func resolveImages(ctx context.Context, c client.Client, ns string) (Images, err
 		if v := cm.Data["agentImage"]; v != "" {
 			img.Agent = v
 		}
+		// The release tiny init recorded, then a person's override.
+		if v := cm.Data[settings.KeyHelperSidecar]; v != "" {
+			img.Sidecar = v
+		}
 		if v := cm.Data["sidecarImage"]; v != "" {
 			img.Sidecar = v
 		}

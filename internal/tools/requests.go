@@ -206,7 +206,7 @@ func (s *Server) myRequest(ctx context.Context, me *agentsv1.Session, name strin
 	if side, ok := partyOf(me, r); ok {
 		return r, side, nil
 	}
-	return nil, "", fmt.Errorf("request %s is not yours: it is between %s and %s", r.Name, r.Spec.From.Session, r.Spec.To.Session)
+	return nil, "", fmt.Errorf("no request named %q; requests lists yours", name)
 }
 
 // partyOf says which side of r the session is. A party matches by name and

@@ -24,6 +24,7 @@ import (
 	"github.com/tiny-systems/tiny/internal/roles"
 	"github.com/tiny-systems/tiny/internal/sessions"
 	"github.com/tiny-systems/tiny/internal/settings"
+	"github.com/tiny-systems/tiny/internal/workload"
 )
 
 // The owner's helper's workload, made raw by the owner: its Deployment
@@ -77,7 +78,7 @@ func helperPodSpec(helper string) corev1.PodSpec {
 				Env: []corev1.EnvVar{{Name: "ANTHROPIC_BASE_URL", Value: "http://10.0.0.1:8080"}},
 				VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"},
 					{Name: "tiny", MountPath: "/tiny"}}},
-			{Name: "tiny-mcp", Image: "ghcr.io/tiny-systems/controller:1", SecurityContext: restricted(),
+			{Name: "tiny-mcp", Image: workload.DefaultSidecarImage(), SecurityContext: restricted(),
 				Env: []corev1.EnvVar{{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{
 					FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}}},
 		},
