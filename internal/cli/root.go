@@ -148,7 +148,9 @@ func newInitCmd() *cobra.Command {
 		Short: "Install or upgrade the session runtime on the target cluster",
 		Long: "Installs the two CRDs, the sidecar's ServiceAccount and its admission policy — no pods, since there\n" +
 			"is no operator and no manager. tiny new does this on first contact anyway; init\n" +
-			"is for those who want setup as its own explicit, reviewable step.",
+			"is for those who want setup as its own explicit, reviewable step. The person who runs it is\n" +
+			"recorded as the greenhouse's owner and the command prints who; others get a member key\n" +
+			"(tiny member add).",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			k, err := sessionKube()
 			if err != nil {

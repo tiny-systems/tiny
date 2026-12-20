@@ -419,8 +419,42 @@ owner; otherwise it shows without its buttons and can only be answered in
 words. Its agent holds no key to the cluster;
 the tiny-mcp sidecar holds the helper's and relays its few calls. A helper
 made before this release narrows the next time it wakes, resumes or
-restarts. People are another matter: the app lists every session on the
-greenhouse, and anyone with a key to it and kubectl can read them all.
+restarts.
+
+### Owner and member
+
+A greenhouse has one **owner**, the person who ran `tiny init` (it records
+them and prints who). Everyone else gets a **member** key:
+
+```
+tiny member add <name> [-o <file>]   # writes a kubeconfig for one person
+tiny member rm <name>                # takes it back
+```
+
+A member can start and work with her own helpers, answer her own cards, send
+requests and read the rest of the greenhouse (the app still lists every
+session). Enforced by the cluster (Role plus admission policies) against
+member keys, whatever tool holds the file, she can't: change greenhouse
+settings (`tiny-settings`, egress, gateway, federation), read stored keys,
+create keys or members, or touch another person's helpers (update, delete,
+exec, attach, shell). Her own pods can't mount secrets, run privileged or on
+the host, carry a service-account token, or use another service account.
+Her helper names carry the prefix `m-<member>--`; only she can create names
+under it.
+
+What to know:
+
+- A member's helpers need the sign-in gateway or federation, so no model
+  credential is in the pod. Without one, her helper doesn't start.
+- Codex helpers are refused for members.
+- A member's helpers use the owner's model account (and its quota).
+- `tiny member rm` stops the key within about 10-15 s. Her helpers stay.
+- Member shells are refused on GKE Sandbox (the sandbox runtime class adds
+  scheduling fields the policy can't allow).
+- Helpers made before this release are narrowed at their next wake or restart.
+- Tailscale access is separate: tiny doesn't manage who is on your tailnet.
+- A card the app can't verify (its helper is gone, or it isn't for the
+  person holding the key) shows without buttons; no action runs from it.
 
 Requests need the new Session and Request CRDs: on a greenhouse set up before
 this release, run `tiny init` (needs cluster-admin) first. Until then sessions
