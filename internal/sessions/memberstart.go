@@ -20,17 +20,19 @@ var (
 
 // memberCanStart says whether a member's helper of this agent can run
 // holding no secret: its model credential must stay outside it, in the
-// gateway or (Claude) never stored at all under federation. Codex keeps
-// its sign-in in the helper, so it can't. Command helpers run no model.
+// gateway or (Claude) never stored at all under federation. The gateway
+// runs in the egress proxy, so with the proxy off it counts as off: her
+// helper would start with no way to sign in. Codex keeps its sign-in in
+// the helper, so it can't. Command helpers run no model.
 func memberCanStart(cfg settings.Settings, agent string) error {
 	switch agent {
 	case "", workload.AgentClaude:
-		if cfg.ModelGateway != "" || cfg.Federation.On() {
+		if cfg.Federation.On() || (cfg.ModelGateway != "" && cfg.EgressProxy) {
 			return nil
 		}
 		return ErrNeedsGateway
 	case workload.AgentGemini:
-		if cfg.GeminiGateway {
+		if cfg.GeminiGateway && cfg.EgressProxy {
 			return nil
 		}
 		return ErrNeedsGateway

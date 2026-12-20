@@ -437,8 +437,14 @@ session). Enforced by the cluster (Role plus admission policies) against
 member keys, whatever tool holds the file, she can't: change greenhouse
 settings (`tiny-settings`, egress, gateway, federation), read stored keys,
 create keys or members, or touch another person's helpers (update, delete,
-exec, attach, shell). Her own pods can't mount secrets, run privileged or on
-the host, carry a service-account token, or use another service account.
+exec, attach, shell). The one exception: while the owner keeps a helper open
+for requests, she can deliver a request to it (one line, in the shape the app
+writes, from her own side) and wake it. Her own pods can't mount secrets, run
+privileged or on the host, or use another service account; the only
+service-account token in them is the one her helper's `tiny-mcp` sidecar
+needs, which no shell or program of hers can open. Her shells run the
+helper's image, only sleep until opened, and sit inside the egress fence
+like her helpers (helpers' and everyone's shells alike).
 Her helper names carry the prefix `m-<member>--`; only she can create names
 under it. A card that runs something when allowed comes only from a helper,
 for that helper's owner: her key can't make one, so it can't put an act in
@@ -458,6 +464,14 @@ What to know:
 - Member shells are refused on GKE Sandbox (the sandbox runtime class adds
   scheduling fields the policy can't allow).
 - Helpers made before this release are narrowed at their next wake or restart.
+  Until a helper that was running at the update restarts, its cards can't
+  reach you (its old sidecar doesn't address them); the app marks such a
+  helper (`Row.OldSidecar`) and offers "Restart to finish the update".
+  Nothing restarts it by itself.
+- The Actions courier (`tiny export`) never pushes a member's helpers'
+  bundles: they hold no repo access, and it pushes with yours.
+- Needs Kubernetes 1.30 or newer (the admission policies use only CEL
+  available there).
 - Tailscale access is separate: tiny doesn't manage who is on your tailnet.
 - A card the app can't verify (its helper is gone, or it isn't for the
   person holding the key) shows without buttons; no action runs from it.

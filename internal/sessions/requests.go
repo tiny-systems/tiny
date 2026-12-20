@@ -444,18 +444,21 @@ func (s *Store) deliver(ctx context.Context, r *agentsv1.Request, side agentsv1.
 		}
 		return fmt.Sprintf("; delivering to %s failed: %v", other.Session, err)
 	}
-	if err := s.SendText(ctx, other.Session, deliveryLine(r.Name, mine, d)); err != nil {
+	if err := s.SendText(ctx, other.Session, DeliveryLine(r.Name, mine, d)); err != nil {
 		return fmt.Sprintf("; delivering to %s failed: %v", other.Session, err)
 	}
 	return ""
 }
 
-// deliveryLine is what the other side's helper reads in its inbox. The
+// DeliveryLine is what the other side's helper reads in its inbox. A
+// member may write to someone else's open helper only a line of this very
+// shape, from her own side (collabInbox in tiny-member-sessions): change
+// one, change the other. The
 // inbox is where its operator's words arrive too, so the line says whose
 // words these are, the way session_send replies do, and the quoted text
 // is one line with no control characters: it can't start a line that
 // passes for the operator.
-func deliveryLine(request string, from agentsv1.RequestParty, d requests.Draft) string {
+func DeliveryLine(request string, from agentsv1.RequestParty, d requests.Draft) string {
 	who := "session " + from.Session
 	if from.Owner != "" {
 		who = from.Owner + "'s session " + from.Session

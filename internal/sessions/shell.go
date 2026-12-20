@@ -31,9 +31,15 @@ func (s *Store) ensureShellPod(ctx context.Context, session string, attempt int)
 		return "", err
 	}
 	name := session + "-shell"
-	want := shellPodFor(se)
+	// The fence holds shells too: with the allow-list on, a shell reaches
+	// the outside through the proxy like its helper, or not at all.
+	route, err := workload.CurrentEgress(ctx, s.Kube.Client, s.Kube.Namespace)
+	if err != nil {
+		return "", err
+	}
+	want := shellPodFor(se, route)
 	pod := &corev1.Pod{}
-	err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, pod)
+	err = s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: name}, pod)
 	switch {
 	case apierrors.IsNotFound(err):
 		pod = want.DeepCopy()
@@ -105,15 +111,17 @@ func (s *Store) removeShellPod(ctx context.Context, pod *corev1.Pod) error {
 	}
 }
 
-// shellPodFor is the shell pod tiny makes for a helper.
-func shellPodFor(se *agentsv1.Session) *corev1.Pod {
+// shellPodFor is the shell pod tiny makes for a helper, on the
+// namespace's internet route as it is now. tiny-member-workload and
+// tiny-member-own hold a member's shell to this shape: keep them in step.
+func shellPodFor(se *agentsv1.Session, route workload.EgressRoute) *corev1.Pod {
 	session := se.Name
 	image := se.Spec.Image
 	if image == "" {
 		// Match the runtime's default so the shell has the agent's tools.
 		image = workload.DefaultAgentImage()
 	}
-	return &corev1.Pod{
+	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      session + "-shell",
 			Namespace: se.Namespace,
@@ -159,6 +167,8 @@ func shellPodFor(se *agentsv1.Session) *corev1.Pod {
 			}},
 		},
 	}
+	workload.ShellEgress(route, se.Namespace, &pod.Spec)
+	return pod
 }
 
 // shellPodIsOurs reports whether a pod found under the shell's name is the

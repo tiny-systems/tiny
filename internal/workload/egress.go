@@ -89,3 +89,19 @@ func hasEnv(env []corev1.EnvVar, name string) bool {
 	}
 	return false
 }
+
+// ShellEgress puts a shell pod on the route its namespace's helpers use:
+// with the egress proxy on, the proxy is its only nameserver and the
+// proxy variables carry its address. The fence holds shell pods as it
+// holds helpers, so a shell made without this reaches nothing outside.
+// With the proxy off it changes nothing.
+func ShellEgress(route EgressRoute, ns string, pod *corev1.PodSpec) {
+	if route.ProxyIP == "" {
+		return
+	}
+	proxyDNS(pod, ns, route.ProxyIP)
+	env := proxyVars(fmt.Sprintf("http://%s:%d", route.ProxyIP, 3128), route.ProxyIP)
+	for i := range pod.Containers {
+		pod.Containers[i].Env = append(pod.Containers[i].Env, env...)
+	}
+}

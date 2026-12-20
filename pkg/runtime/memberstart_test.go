@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/requests"
 	"github.com/tiny-systems/tiny/internal/roles"
 	"github.com/tiny-systems/tiny/internal/sessions"
 	"github.com/tiny-systems/tiny/internal/settings"
@@ -130,7 +131,8 @@ func shellPod(helper string, uid types.UID, edit func(*corev1.Pod)) *corev1.Pod 
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 			Volumes: []corev1.Volume{{Name: "workspace", VolumeSource: corev1.VolumeSource{
 				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: helper + "-workspace"}}}},
-			Containers: []corev1.Container{{Name: "shell", Image: "busybox", Command: []string{"sleep", "1"},
+			Containers: []corev1.Container{{Name: "shell", Image: workload.DefaultAgentImage(),
+				Command: []string{"sh", "-c", "sleep 43200"}, WorkingDir: "/workspace",
 				SecurityContext: sc,
 				VolumeMounts:    []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}}}},
 		},
@@ -641,6 +643,53 @@ var memberWorkloadRows = []struct {
 			VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/"}}})
 	}), startsWith},
 	{"start a shell outside the sandbox", createShellX(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }), startsWith},
+	// A shell is the one tiny opens: it sleeps, and nothing else runs in it.
+	{"start a shell that runs a relay", createShellX(func(p *corev1.Pod) {
+		p.Spec.Containers[0].Command = []string{"sh", "-c", "socat TCP-LISTEN:1080,fork TCP:10.0.0.1:22"}
+	}), startsWith},
+	{"start a shell that runs its own program", createShellX(func(p *corev1.Pod) {
+		p.Spec.Containers[0].Command = nil
+		p.Spec.Containers[0].Args = []string{"--listen", ":1080"}
+	}), startsWith},
+	{"start a shell with a second container", createShellX(func(p *corev1.Pod) {
+		extra := p.Spec.Containers[0]
+		extra.Name = "relay"
+		p.Spec.Containers = append(p.Spec.Containers, extra)
+	}), startsWith},
+	{"start a shell with a setup step", createShellX(func(p *corev1.Pod) {
+		p.Spec.InitContainers = []corev1.Container{p.Spec.Containers[0]}
+		p.Spec.InitContainers[0].Name = "setup"
+	}), startsWith},
+	{"start a shell with its own settings", createShellX(func(p *corev1.Pod) {
+		p.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "LD_PRELOAD", Value: "/workspace/x.so"}}
+	}), startsWith},
+	{"start a shell with a scratch disk", createShellX(func(p *corev1.Pod) {
+		p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "tmp",
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+	}), startsWith},
+	{"start her shell on another image", func(ctx context.Context, r *memberRig) error {
+		uid, err := r.uidOf(ctx, r.p("hers"))
+		if err != nil {
+			return err
+		}
+		return r.c.Create(ctx, shellPod(r.p("hers"), uid, func(p *corev1.Pod) {
+			p.Spec.Containers[0].Image = "ghcr.io/someone/relay:1"
+		}), client.DryRunAll)
+	}, startsWith},
+	{"put a helper's Deployment with no Session to sleep", func(ctx context.Context, r *memberRig) error {
+		lone := helperDeployment("lone", someUID, func(d *appsv1.Deployment) { d.OwnerReferences = nil })
+		if err := r.admin.Create(ctx, lone); err != nil && !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		return scaleTo("lone-agent", 0)(ctx, r)
+	}, "this is someone else's helper"},
+	{"keep a federation token for a day", createX(func(d *appsv1.Deployment) {
+		for _, v := range d.Spec.Template.Spec.Volumes {
+			if v.Projected != nil {
+				v.Projected.Sources[0].ServiceAccountToken.ExpirationSeconds = ptrTo(int64(86400))
+			}
+		}
+	}), startsWith},
 	{"copy someone else's workspace", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, workspace(r.p("x"), someUID, func(c *corev1.PersistentVolumeClaim) {
 			c.Spec.DataSource = &corev1.TypedLocalObjectReference{Kind: "PersistentVolumeClaim", Name: "owners-workspace"}
@@ -831,7 +880,9 @@ func (r *memberRig) deliverOnlyWhileOpen(t *testing.T) {
 	}, "denied request")
 	// Her key sees the owner's helper open before it delivers.
 	works(t, "the owner's open helper wakes for her", scaleTo("owners-agent", 1).bind(ctx, r))
-	if err := r.store.SendText(ctx, "owners", "her reply"); err != nil {
+	line := sessions.DeliveryLine("r-1", agentsv1.RequestParty{Session: r.p("hers"), Owner: r.me},
+		requests.Draft{Intent: agentsv1.IntentComment, Text: "her reply"})
+	if err := r.store.SendText(ctx, "owners", line); err != nil {
 		t.Fatalf("delivering to the owner's open helper: %v", err)
 	}
 	after, woke := &agentsv1.Session{}, &appsv1.Deployment{}
@@ -841,7 +892,7 @@ func (r *memberRig) deliverOnlyWhileOpen(t *testing.T) {
 	if err := r.admin.Get(ctx, key("owners-agent"), woke); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(after.Spec.Inbox); n != len(before.Spec.Inbox)+1 || after.Spec.Inbox[n-1].Text != "her reply" {
+	if n := len(after.Spec.Inbox); n != len(before.Spec.Inbox)+1 || after.Spec.Inbox[n-1].Text != line {
 		t.Fatalf("the owner's inbox after her delivery = %+v", after.Spec.Inbox)
 	}
 	if woke.Spec.Replicas == nil || *woke.Spec.Replicas != 1 ||
@@ -851,7 +902,7 @@ func (r *memberRig) deliverOnlyWhileOpen(t *testing.T) {
 	}
 
 	closed, _ := sleep(false)
-	if err := r.store.SendText(ctx, "owners", "another"); err == nil {
+	if err := r.store.SendText(ctx, "owners", line); err == nil {
 		t.Fatal("she delivered to the owner's helper after it closed")
 	}
 	if err := r.admin.Get(ctx, key("owners"), after); err != nil {

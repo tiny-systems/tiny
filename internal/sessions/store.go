@@ -32,6 +32,7 @@ import (
 	"github.com/tiny-systems/tiny/internal/addons"
 	"github.com/tiny-systems/tiny/internal/kube"
 	"github.com/tiny-systems/tiny/internal/roles"
+	"github.com/tiny-systems/tiny/internal/settings"
 	"github.com/tiny-systems/tiny/internal/workload"
 )
 
@@ -101,6 +102,12 @@ type Row struct {
 	Owner      string
 	CollabOpen bool
 	About      string
+	// OldSidecar is a helper whose running pod has another tiny-mcp than
+	// the one this greenhouse records (helperSidecarImage, or a person's
+	// sidecarImage): one that was running when the runtime was updated.
+	// Its cards can't reach anyone until it restarts, so the app offers
+	// "Restart to finish the update". Nothing restarts it by itself.
+	OldSidecar bool
 }
 
 // NeedsHuman reports whether the row should wear the amber mark.
@@ -165,7 +172,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 	// the pods themselves.
 	pods := &corev1.PodList{}
 	if err := s.Kube.Client.List(ctx, pods, client.InNamespace(s.Kube.Namespace),
-		client.MatchingLabels{appLabelKey: "tiny-session"}); err != nil {
+		client.MatchingLabels{appLabelKey: sessionApp}); err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
 	}
 	live := map[string]*corev1.Pod{}
@@ -179,8 +186,42 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 	}
 	now := time.Now()
 	snap := join(sessions.Items, questions.Items, live, now)
+	markOldSidecars(snap.Rows, live, s.recordedSidecar(ctx))
 	s.fillCommandResults(ctx, snap.Rows, now)
 	return snap, nil
+}
+
+// recordedSidecar is the tiny-mcp image this greenhouse's helpers should
+// run: a person's override, else the release tiny init recorded. "" when
+// neither is there or the settings can't be read: nothing to compare with.
+func (s *Store) recordedSidecar(ctx context.Context) string {
+	cm := &corev1.ConfigMap{}
+	if err := s.Kube.Client.Get(ctx, client.ObjectKey{Namespace: s.Kube.Namespace, Name: settings.Name}, cm); err != nil {
+		return ""
+	}
+	if v := cm.Data["sidecarImage"]; v != "" {
+		return v
+	}
+	return cm.Data[settings.KeyHelperSidecar]
+}
+
+// markOldSidecars flags each helper whose live pod runs a tiny-mcp other
+// than want. A pod with no tiny-mcp, or one on its way out, isn't flagged.
+func markOldSidecars(rows []Row, live map[string]*corev1.Pod, want string) {
+	if want == "" {
+		return
+	}
+	for i := range rows {
+		p := live[rows[i].Name]
+		if p == nil || p.DeletionTimestamp != nil {
+			continue
+		}
+		for _, c := range p.Spec.Containers {
+			if c.Name == workload.SidecarContainer && c.Image != want {
+				rows[i].OldSidecar = true
+			}
+		}
+	}
 }
 
 // betterPod says whether p describes the session better than cur. Old
@@ -1368,6 +1409,8 @@ const (
 	stateStarting  = "starting"
 	agentContainer = "agent"
 	appLabelKey    = "app"
+	// sessionApp is the app label a helper's pods carry.
+	sessionApp     = "tiny-session"
 	creatingReason = "ContainerCreating"
 	initingReason  = "PodInitializing"
 )

@@ -16,7 +16,7 @@ import (
 func (s *Store) LivePod(ctx context.Context, session string) (*corev1.Pod, error) {
 	pods := &corev1.PodList{}
 	if err := s.Kube.Client.List(ctx, pods, client.InNamespace(s.Kube.Namespace),
-		client.MatchingLabels{appLabelKey: "tiny-session", workload.SessionLabel: session}); err != nil {
+		client.MatchingLabels{appLabelKey: sessionApp, workload.SessionLabel: session}); err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
 	}
 	var cur *corev1.Pod

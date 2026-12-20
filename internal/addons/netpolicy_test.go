@@ -12,6 +12,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -390,5 +391,39 @@ func TestAllowHostKeepsTheOperatorsList(t *testing.T) {
 	hosts := r.AllowedHosts(ctx, "agents")
 	if len(hosts) != 3 || hosts[2] != "pypi.org" {
 		t.Fatalf("AllowedHosts = %v", hosts)
+	}
+}
+
+// A shell pod is fenced like the helper whose workspace it opens: left
+// out, it reaches any host and port, the node and the metadata endpoint,
+// whatever the owner's allow-list says.
+func TestEgressPolicyHoldsShellPods(t *testing.T) {
+	for _, viaProxy := range []bool{false, true} {
+		r := &Applier{Client: fake.NewClientBuilder().WithScheme(testScheme(t)).Build()}
+		if err := r.EnsureEgressPolicy(t.Context(), "team-a", viaProxy); err != nil {
+			t.Fatal(err)
+		}
+		var pol networkingv1.NetworkPolicy
+		if err := r.Get(t.Context(), types.NamespacedName{Namespace: "team-a", Name: egressPolicyName}, &pol); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, pol)
+	}
+}
+
+func holds(t *testing.T, pol networkingv1.NetworkPolicy) {
+	t.Helper()
+	sel, err := metav1.LabelSelectorAsSelector(&pol.Spec.PodSelector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for app, want := range map[string]bool{"tiny-session": true, "tiny-shell": true, "tiny-egress": false, "": false} {
+		set := labels.Set{"tinysystems.io/session": "h"}
+		if app != "" {
+			set["app"] = app
+		}
+		if got := sel.Matches(set); got != want {
+			t.Errorf("fence holds app=%q: %v, want %v", app, got, want)
+		}
 	}
 }

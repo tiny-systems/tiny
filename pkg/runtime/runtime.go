@@ -12,7 +12,10 @@ the same call as an install.
 
 Init writes cluster-scoped objects (the namespace, two CRDs and the
 admission policy that confines idle sleep), so the caller needs
-cluster-admin or close to it. The policy needs Kubernetes 1.30 or newer. Inside the namespace it writes a
+cluster-admin or close to it. The policies need Kubernetes 1.30 or newer
+(the service-account token's pod name, and CEL no newer than 1.30 offers:
+make test-k8s-min installs on a 1.30 API server). Inside the namespace it
+writes a
 ServiceAccount, the tiny-settings ConfigMap, the egress NetworkPolicy and
 whatever add-ons the switchboard already has on.
 

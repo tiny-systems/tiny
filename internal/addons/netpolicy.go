@@ -64,8 +64,18 @@ func tcp(port int32) networkingv1.NetworkPolicyPort {
 	return networkingv1.NetworkPolicyPort{Protocol: &proto, Port: &p}
 }
 
+// FencedPods selects what the fence holds: every helper's pod and every
+// shell pod. A shell runs on a helper's workspace with whatever image and
+// tools the helper has; left outside, it would be a way round the
+// owner's allow-list for anyone who can open one.
+func FencedPods() metav1.LabelSelector {
+	return metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+		Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{"tiny-session", "tiny-shell"},
+	}}}
+}
+
 // EnsureEgressPolicy applies the default-deny egress policy to every
-// session pod in the namespace.
+// session and shell pod in the namespace.
 //
 // viaProxy narrows it further: with the egress proxy running, sessions
 // have no internet rule and no DNS rule at all. Everything outbound goes
@@ -85,7 +95,7 @@ func (r *Applier) EnsureEgressPolicy(ctx context.Context, ns string, viaProxy bo
 	pol := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: egressPolicyName},
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "tiny-session"}},
+			PodSelector: FencedPods(),
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
 			Egress:      egressRules(viaProxy, internet, dnsUDP, dnsPort, apiPeers, apiPorts),
 		},

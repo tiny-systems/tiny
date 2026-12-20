@@ -73,11 +73,13 @@ func TestMemberStartNeedsGateway(t *testing.T) {
 		want  error
 	}{
 		{"claude, nothing", settings.Settings{}, "", ErrNeedsGateway},
-		{"claude, gateway", settings.Settings{ModelGateway: settings.GatewayOAuth}, workload.AgentClaude, nil},
+		{"claude, gateway", settings.Settings{ModelGateway: settings.GatewayOAuth, EgressProxy: true}, workload.AgentClaude, nil},
+		{"claude, gateway with the proxy off", settings.Settings{ModelGateway: settings.GatewayOAuth}, workload.AgentClaude, ErrNeedsGateway},
 		{"claude, federation", settings.Settings{Federation: fed}, "", nil},
-		{"claude, gemini gateway only", settings.Settings{GeminiGateway: true}, "", ErrNeedsGateway},
-		{"gemini, nothing", settings.Settings{ModelGateway: settings.GatewayOAuth}, workload.AgentGemini, ErrNeedsGateway},
-		{"gemini, gateway", settings.Settings{GeminiGateway: true}, workload.AgentGemini, nil},
+		{"claude, gemini gateway only", settings.Settings{GeminiGateway: true, EgressProxy: true}, "", ErrNeedsGateway},
+		{"gemini, nothing", settings.Settings{ModelGateway: settings.GatewayOAuth, EgressProxy: true}, workload.AgentGemini, ErrNeedsGateway},
+		{"gemini, gateway", settings.Settings{GeminiGateway: true, EgressProxy: true}, workload.AgentGemini, nil},
+		{"gemini, gateway with the proxy off", settings.Settings{GeminiGateway: true}, workload.AgentGemini, ErrNeedsGateway},
 		{"codex", settings.Settings{ModelGateway: settings.GatewayOAuth, GeminiGateway: true}, workload.AgentCodex, ErrCodexOwnerOnly},
 		{"command", settings.Settings{}, commandAgent, nil},
 	} {

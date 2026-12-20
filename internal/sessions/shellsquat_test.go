@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/workload"
 )
 
 // TestShellPodNotAdopted: a pod already under a helper's shell name is
@@ -22,7 +23,7 @@ func TestShellPodNotAdopted(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "h", UID: "u"},
 		Spec:       agentsv1.SessionSpec{RuntimeClassName: "gvisor", Image: "golang:1.26"},
 	}
-	want := shellPodFor(se)
+	want := shellPodFor(se, workload.EgressRoute{})
 	if !shellPodIsOurs(want.DeepCopy(), want, se) {
 		t.Fatal("the shell tiny makes isn't recognised as its own")
 	}
@@ -127,5 +128,44 @@ func TestShellPodNotAdopted(t *testing.T) {
 	}
 	if got.Spec.Containers[0].Image != "golang:1.26" {
 		t.Fatalf("the squatter's shell was kept: image %q", got.Spec.Containers[0].Image)
+	}
+}
+
+// TestShellPodBehindTheProxy: with the allow-list on, the fence holds the
+// shell like its helper, so the shell asks the proxy for names and goes
+// out through it; with it off, it is a plain pod.
+func TestShellPodBehindTheProxy(t *testing.T) {
+	se := &agentsv1.Session{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "h", UID: "u"},
+		Spec:       agentsv1.SessionSpec{RuntimeClassName: "gvisor"},
+	}
+	s, c := modelAuthStore(t, se, proxyService(), switchboard(map[string]string{"egress": trueWord, "egressProxy": trueWord}))
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, _ = s.EnsureShellPod(ctx, "h") // never Running on a fake client
+	pod := &corev1.Pod{}
+	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "agents", Name: "h-shell"}, pod); err != nil {
+		t.Fatal(err)
+	}
+	if pod.Spec.DNSPolicy != corev1.DNSNone || pod.Spec.DNSConfig == nil ||
+		len(pod.Spec.DNSConfig.Nameservers) != 1 || pod.Spec.DNSConfig.Nameservers[0] != "10.96.0.77" {
+		t.Errorf("shell DNS = %s %+v, want the proxy alone", pod.Spec.DNSPolicy, pod.Spec.DNSConfig)
+	}
+	env := map[string]string{}
+	for _, e := range pod.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["HTTPS_PROXY"] != "http://10.96.0.77:3128" || env["https_proxy"] != "http://10.96.0.77:3128" {
+		t.Errorf("shell proxy env = %v", env)
+	}
+
+	plain := shellPodFor(se, workload.EgressRoute{})
+	if plain.Spec.DNSConfig != nil || len(plain.Spec.Containers[0].Env) != 0 {
+		t.Errorf("a shell with the proxy off = %+v %+v", plain.Spec.DNSConfig, plain.Spec.Containers[0].Env)
+	}
+	// One made before the allow-list went on isn't the shell tiny makes
+	// now: it is replaced, not opened.
+	if shellPodIsOurs(plain, shellPodFor(se, workload.EgressRoute{ProxyIP: "10.96.0.77"}), se) {
+		t.Error("a shell off the proxy route was taken for the one behind it")
 	}
 }

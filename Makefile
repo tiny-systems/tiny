@@ -63,6 +63,15 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test -race $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
+# The oldest Kubernetes tiny supports: an admission policy using CEL a
+# newer API server offers fails to install there, and envtest at the
+# current version can't see it.
+ENVTEST_K8S_MIN ?= 1.30.3
+
+.PHONY: test-k8s-min
+test-k8s-min: setup-envtest ## Install the runtime on the oldest supported Kubernetes.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_MIN) --bin-dir "$(LOCALBIN)" -p path)" go test ./pkg/runtime/ -run 'TestInit' -count=1
+
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
 # kubectl kuberc is disabled by default for test isolation; enable with:

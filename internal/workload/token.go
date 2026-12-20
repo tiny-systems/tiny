@@ -23,8 +23,10 @@ const (
 	KubeRelayURL = "http://127.0.0.1:8080/kube"
 	// APITokenVolume is the sidecar's projected API token.
 	APITokenVolume = "tiny-api-token"
+	// SidecarContainer is the helper pod's tiny-mcp sidecar.
+	SidecarContainer = "tiny-mcp"
 
-	sidecarContainer = "tiny-mcp"
+	sidecarContainer = SidecarContainer
 	// serviceAccountDir is where client-go looks for a pod's token, CA
 	// and namespace.
 	serviceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount"

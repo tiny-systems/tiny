@@ -95,6 +95,16 @@ var memberPremergeRows = []struct {
 	{"put a card in a look-alike helper's name", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, r.card("m-yuliyab--x", nil), client.DryRunAll)
 	}, "this is someone else's helper"},
+	{"tie a card to the owner's helper by its label", func(ctx context.Context, r *memberRig) error {
+		q := r.card(r.p("hers"), nil)
+		q.Labels = map[string]string{"tinysystems.io/session": "owners"}
+		return r.c.Create(ctx, q, client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"tie a card to the owner's playbook run", func(ctx context.Context, r *memberRig) error {
+		q := r.card("", nil)
+		q.Labels = map[string]string{"tinysystems.io/run": "owners"}
+		return r.c.Create(ctx, q, client.DryRunAll)
+	}, "this is someone else's helper"},
 	// Her helper goes with its pods.
 	{"make her helper hold on to its pods", func(ctx context.Context, r *memberRig) error {
 		return r.editSession(ctx, r.p("hers"), func(s *agentsv1.Session) {
