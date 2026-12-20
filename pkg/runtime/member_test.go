@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -37,6 +39,9 @@ type memberRig struct {
 	admin      client.Client
 	adminCS    kubernetes.Interface
 	adminStore *sessions.Store
+
+	// me and adminName are the two keys' usernames, set by seedHelpers.
+	me, adminName string
 }
 
 func newMemberRig(t *testing.T) *memberRig {
@@ -162,6 +167,156 @@ var memberKeyRows = []struct {
 		_, err := r.store.AddMember(ctx, "x")
 		return err
 	}, "forbidden"},
+	// Someone else's helper: the owner's own Session, closed to requests.
+	{"update someone else's helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) { s.Spec.Task = "mine now" })
+	}, "this is someone else's helper"},
+	{"delete someone else's helper", func(ctx context.Context, r *memberRig) error {
+		return r.c.Delete(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "owners"}},
+			client.DryRunAll)
+	}, "this is someone else's helper"},
+	{"write someone else's helper's status", func(ctx context.Context, r *memberRig) error {
+		s := &agentsv1.Session{}
+		if err := r.c.Get(ctx, key("owners"), s); err != nil {
+			return err
+		}
+		s.Status.Title = "mine now"
+		return r.c.Status().Update(ctx, s)
+	}, "this is someone else's helper"},
+	// Two policies refuse this one (own-only and owner fixed), and the API
+	// server names whichever it ran first.
+	{"take someone else's helper", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) { s.Spec.Owner = r.me })
+	}, "forbidden"},
+	{"give her helper away", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "hers", func(s *agentsv1.Session) { s.Spec.Owner = r.adminName }, client.DryRunAll)
+	}, "a helper's owner can't be changed"},
+	{"message a helper closed to requests", func(ctx context.Context, r *memberRig) error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) {
+			s.Spec.Inbox = append(s.Spec.Inbox, agentsv1.InboxMessage{ID: "m1", Text: "hi"})
+		})
+	}, "this is someone else's helper"},
+	// New helpers: hers, and inside the owner's settings.
+	{"start a helper for someone else", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, r.newHelper("x", func(s *agentsv1.Session) { s.Spec.Owner = r.adminName }), client.DryRunAll)
+	}, "a helper you start is yours"},
+	{"start an unconfined helper", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, r.newHelper("x", func(s *agentsv1.Session) { s.Spec.Unconfined = true }), client.DryRunAll)
+	}, "only the owner can change this"},
+	{"start a helper as another user", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, r.newHelper("x", func(s *agentsv1.Session) {
+			u := int64(1000)
+			s.Spec.User = &u
+		}), client.DryRunAll)
+	}, "only the owner can change this"},
+	{"start a helper outside the sandbox", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, r.newHelper("x", func(s *agentsv1.Session) { s.Spec.RuntimeClassName = "" }), client.DryRunAll)
+	}, "only the owner can change this"},
+	{"start a helper with an address not allowed", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, r.newHelper("x", func(s *agentsv1.Session) {
+			s.Spec.MCPServers = []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example/mcp"}}
+		}), client.DryRunAll)
+	}, "that address isn't allowed in this greenhouse; only the owner can allow it"},
+	{"update a request between two others", func(ctx context.Context, r *memberRig) error {
+		req := &agentsv1.Request{}
+		if err := r.c.Get(ctx, key("theirs"), req); err != nil {
+			return err
+		}
+		req.Spec.Title = "mine now"
+		return r.c.Update(ctx, req)
+	}, "this request isn't yours"},
+}
+
+// seedHelpers gives the greenhouse what the own-only rows work on: the
+// owner's helper "owners", yuliya's "hers", a request between two other
+// people's helpers, the sandbox default gvisor, and api.anthropic.com on
+// the allow-list (it is there by default).
+func (r *memberRig) seedHelpers(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	admin, err := r.adminStore.Me(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	me, err := r.store.Me(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.adminName, r.me = admin.Username, me.Username
+	setRuntimeClass(t, r.admin, "gvisor")
+	for _, o := range []client.Object{
+		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "owners"},
+			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.adminName}},
+		&agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "hers"},
+			Spec: agentsv1.SessionSpec{Task: "t", Owner: r.me, RuntimeClassName: "gvisor"}},
+		&agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "theirs"},
+			Spec: agentsv1.RequestSpec{
+				From:  agentsv1.RequestParty{Session: "owners", Owner: r.adminName},
+				To:    agentsv1.RequestParty{Session: "anns", Owner: roles.MemberUsername("bp", "ann")},
+				Kind:  agentsv1.RequestQuestion,
+				Title: "t",
+			}},
+	} {
+		if err := r.admin.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow := &corev1.ConfigMap{}
+	if err := r.admin.Get(ctx, key(addons.ProxyAllowConfigMap), allow); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(allow.Data["hosts"], "\napi.anthropic.com\n") {
+		t.Fatalf("api.anthropic.com is not on the allow-list: %q", allow.Data["hosts"])
+	}
+}
+
+func setRuntimeClass(t *testing.T, c client.Client, class string) {
+	t.Helper()
+	cm := &corev1.ConfigMap{}
+	if err := c.Get(context.Background(), key(settings.Name), cm); err != nil {
+		t.Fatal(err)
+	}
+	cm.Data[settings.KeyRuntimeClass] = class
+	if err := c.Update(context.Background(), cm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newHelper is a helper yuliya may start (hers, in the sandbox), then
+// changed by edit.
+func (r *memberRig) newHelper(name string, edit func(*agentsv1.Session)) *agentsv1.Session {
+	s := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: name},
+		Spec: agentsv1.SessionSpec{Task: "t", Owner: r.me, RuntimeClassName: "gvisor"}}
+	edit(s)
+	return s
+}
+
+// editSession reads a Session with her key, edits it and writes it back.
+func (r *memberRig) editSession(ctx context.Context, name string, edit func(*agentsv1.Session),
+	opts ...client.UpdateOption) error {
+	s := &agentsv1.Session{}
+	if err := r.c.Get(ctx, key(name), s); err != nil {
+		return err
+	}
+	edit(s)
+	return r.c.Update(ctx, s, opts...)
+}
+
+// works retries do for up to 30 s until it succeeds: the policies' params
+// load a moment after they change.
+func works(t *testing.T, what string, do func() error) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		err := do()
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
 }
 
 // TestMemberKeyFile: kubectl with a member's file can't change any
@@ -169,6 +324,7 @@ var memberKeyRows = []struct {
 // reach another namespace, or hand out keys.
 func TestMemberKeyFile(t *testing.T) {
 	r := newMemberRig(t)
+	r.seedHelpers(t)
 	ctx := context.Background()
 	for _, row := range memberKeyRows {
 		t.Run(row.name, func(t *testing.T) {
@@ -181,6 +337,7 @@ func TestMemberKeyFile(t *testing.T) {
 // every row a member is refused.
 func TestOwnerKeyKeepsWorking(t *testing.T) {
 	r := newMemberRig(t)
+	r.seedHelpers(t)
 	ctx := context.Background()
 	if err := r.admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "other"}}); err != nil {
 		t.Fatal(err)
@@ -224,6 +381,25 @@ func TestOwnerKeyKeepsWorking(t *testing.T) {
 		{"hand out a key", func() error {
 			_, err := r.adminStore.AddMember(ctx, "x")
 			return err
+		}},
+		{"update her helper", func() error {
+			s := &agentsv1.Session{}
+			if err := r.admin.Get(ctx, key("hers"), s); err != nil {
+				return err
+			}
+			s.Spec.Task = "the owner's edit"
+			return r.admin.Update(ctx, s)
+		}},
+		{"delete her helper", func() error {
+			return r.admin.Delete(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "hers"}})
+		}},
+		{"unconfine its own helper", func() error {
+			s := &agentsv1.Session{}
+			if err := r.admin.Get(ctx, key("owners"), s); err != nil {
+				return err
+			}
+			s.Spec.Unconfined = true
+			return r.admin.Update(ctx, s)
 		}},
 		// Last: the fence goes away for good.
 		{"delete the egress fence", func() error {
@@ -280,5 +456,112 @@ func TestTakingBackAKey(t *testing.T) {
 	}
 	if err := g.admin.Get(ctx, key("tiny-member-yuliya"), &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
 		t.Errorf("her ServiceAccount: %v", err)
+	}
+}
+
+// TestMemberCanWorkOnHers: inside the rules a member works freely on her
+// own helpers, and delivers a request to the owner's helper while it is
+// open for collaboration.
+func TestMemberCanWorkOnHers(t *testing.T) {
+	r := newMemberRig(t)
+	r.seedHelpers(t)
+	ctx := context.Background()
+	// The policies are loaded once someone else's helper is refused.
+	eventually(t, func() error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) { s.Spec.Task = "mine now" })
+	}, "this is someone else's helper")
+
+	works(t, "start hers2", func() error {
+		return r.c.Create(ctx, r.newHelper("hers2", func(s *agentsv1.Session) {
+			s.Spec.MCPServers = []agentsv1.MCPServer{{Name: "docs", URL: "https://api.anthropic.com/mcp"}}
+		}))
+	})
+	works(t, "change her task and idle sleep", func() error {
+		return r.editSession(ctx, "hers", func(s *agentsv1.Session) {
+			s.Spec.Task = "her edit"
+			m := int32(5)
+			s.Spec.IdleSleepMinutes = &m
+		})
+	})
+	works(t, "write her helper's status", func() error {
+		s := &agentsv1.Session{}
+		if err := r.c.Get(ctx, key("hers"), s); err != nil {
+			return err
+		}
+		s.Status.Title = "her title"
+		return r.c.Status().Update(ctx, s)
+	})
+	works(t, "delete hers2", func() error {
+		return r.c.Delete(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "hers2"}})
+	})
+	works(t, "ask the owner's helper", func() error {
+		return r.c.Create(ctx, &agentsv1.Request{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "her-ask"},
+			Spec: agentsv1.RequestSpec{
+				From:  agentsv1.RequestParty{Session: "hers", Owner: r.me},
+				To:    agentsv1.RequestParty{Session: "owners", Owner: r.adminName},
+				Kind:  agentsv1.RequestQuestion,
+				Title: "t",
+			}})
+	})
+
+	// The owner opens "owners" for collaboration: her reply may land in
+	// its inbox, and nothing else.
+	s := &agentsv1.Session{}
+	if err := r.admin.Get(ctx, key("owners"), s); err != nil {
+		t.Fatal(err)
+	}
+	s.Spec.Collaboration = &agentsv1.Collaboration{Open: true, About: "the owner's work"}
+	if err := r.admin.Update(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	works(t, "deliver to an open helper", func() error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) {
+			s.Spec.Inbox = append(s.Spec.Inbox, agentsv1.InboxMessage{ID: "m1", Text: "her reply"})
+		})
+	})
+	eventually(t, func() error {
+		return r.editSession(ctx, "owners", func(s *agentsv1.Session) {
+			s.Spec.Inbox = append(s.Spec.Inbox, agentsv1.InboxMessage{ID: "m2", Text: "and"})
+			s.Spec.Task = "mine now"
+		})
+	}, "this is someone else's helper")
+
+	// The owner changes the sandbox default: her helper keeps its class
+	// and stays hers to work on; a new helper must take the new default.
+	setRuntimeClass(t, r.admin, "")
+	eventually(t, func() error {
+		return r.c.Create(ctx, r.newHelper("hers3", func(*agentsv1.Session) {}), client.DryRunAll)
+	}, "only the owner can change this")
+	works(t, "change her old helper's task", func() error {
+		return r.editSession(ctx, "hers", func(s *agentsv1.Session) { s.Spec.Task = "after the change" })
+	})
+}
+
+// TestNobodyChangesAnOwner: once a helper has an owner, nobody moves it,
+// the greenhouse's owner included.
+func TestNobodyChangesAnOwner(t *testing.T) {
+	r := newMemberRig(t)
+	r.seedHelpers(t)
+	ctx := context.Background()
+	eventually(t, func() error {
+		s := &agentsv1.Session{}
+		if err := r.admin.Get(ctx, key("hers"), s); err != nil {
+			return err
+		}
+		s.Spec.Owner = r.adminName
+		return r.admin.Update(ctx, s)
+	}, "a helper's owner can't be changed")
+	// An unowned helper can still be given one.
+	if err := r.admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "nobodys"},
+		Spec: agentsv1.SessionSpec{Task: "t"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := &agentsv1.Session{}
+	if err := r.admin.Get(ctx, key("nobodys"), s); err != nil {
+		t.Fatal(err)
+	}
+	s.Spec.Owner = r.adminName
+	if err := r.admin.Update(ctx, s); err != nil {
+		t.Fatalf("giving an unowned helper an owner: %v", err)
 	}
 }

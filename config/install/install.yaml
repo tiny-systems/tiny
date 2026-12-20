@@ -333,3 +333,227 @@ metadata:
 spec:
   policyName: tiny-question-answer
   validationActions: ["Deny"]
+---
+# A helper's owner is set when it starts and never moves: not by a
+# member, not by the greenhouse's owner. A helper with no owner yet (from
+# before owners) may be given one; tiny init gives them to the owner.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-session-owner
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions"]
+        operations: ["UPDATE"]
+  validations:
+    - expression: >-
+        oldObject.spec.?owner.orValue('') == '' ||
+        object.spec.?owner.orValue('') == oldObject.spec.owner
+      message: "a helper's owner can't be changed"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-session-owner
+spec:
+  policyName: tiny-session-owner
+  validationActions: ["Deny"]
+---
+# A member's key (tiny-member-<name>) changes only her own helpers and
+# requests. A helper she starts is hers and runs confined as the default
+# user. On someone else's helper she may do one thing: add to its inbox
+# while it is open for collaboration (delivering a request); every other
+# spec field, the labels and the annotations must stay as they are. The
+# list below names every spec field but inbox; policyfields_test.go
+# fails when the CRD grows one that isn't listed. Matches member keys
+# only: the owner, runners and controllers are untouched.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-sessions
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions/status", "requests/status"]
+        operations: ["UPDATE"]
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["requests"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: session
+      expression: "request.resource.resource == 'sessions' && request.?subResource.orValue('') == ''"
+    - name: sessionStatus
+      expression: "request.resource.resource == 'sessions' && request.?subResource.orValue('') == 'status'"
+    - name: isRequest
+      expression: "request.resource.resource == 'requests'"
+    # Evaluated only where oldObject exists (UPDATE, DELETE).
+    - name: mine
+      expression: "oldObject.spec.?owner.orValue('') == request.userInfo.username"
+    - name: collabInbox
+      expression: >-
+        oldObject.spec.?collaboration.?open.orValue(false) &&
+        object.spec.?task == oldObject.spec.?task &&
+        object.spec.?repo == oldObject.spec.?repo &&
+        object.spec.?image == oldObject.spec.?image &&
+        object.spec.?agent == oldObject.spec.?agent &&
+        object.spec.?command == oldObject.spec.?command &&
+        object.spec.?headless == oldObject.spec.?headless &&
+        object.spec.?model == oldObject.spec.?model &&
+        object.spec.?workspaceSize == oldObject.spec.?workspaceSize &&
+        object.spec.?resources == oldObject.spec.?resources &&
+        object.spec.?user == oldObject.spec.?user &&
+        object.spec.?unconfined == oldObject.spec.?unconfined &&
+        object.spec.?runtimeClassName == oldObject.spec.?runtimeClassName &&
+        object.spec.?idleSleepMinutes == oldObject.spec.?idleSleepMinutes &&
+        object.spec.?schedules == oldObject.spec.?schedules &&
+        object.spec.?mcpServers == oldObject.spec.?mcpServers &&
+        object.spec.?nodeSelector == oldObject.spec.?nodeSelector &&
+        object.spec.?tolerations == oldObject.spec.?tolerations &&
+        object.spec.?playbook == oldObject.spec.?playbook &&
+        object.spec.?owner == oldObject.spec.?owner &&
+        object.spec.?collaboration == oldObject.spec.?collaboration &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations
+  validations:
+    - expression: >-
+        !variables.session || request.operation != 'CREATE' ||
+        object.spec.?owner.orValue('') == request.userInfo.username
+      message: "a helper you start is yours"
+    - expression: >-
+        !variables.session || request.operation != 'CREATE' ||
+        (!object.spec.?unconfined.orValue(false) && !has(object.spec.user))
+      message: "only the owner can change this"
+    - expression: >-
+        !variables.session || request.operation != 'UPDATE' ||
+        ((!object.spec.?unconfined.orValue(false) ||
+          object.spec.?unconfined.orValue(false) == oldObject.spec.?unconfined.orValue(false)) &&
+         object.spec.?user == oldObject.spec.?user)
+      message: "only the owner can change this"
+    - expression: >-
+        !variables.session || request.operation != 'UPDATE' ||
+        variables.mine || variables.collabInbox
+      message: "this is someone else's helper"
+    - expression: >-
+        !((variables.session && request.operation == 'DELETE') || variables.sessionStatus) ||
+        variables.mine
+      message: "this is someone else's helper"
+    # A request is hers when one of its ends is her helper; on a change it
+    # must have been hers before as well as after.
+    - expression: >-
+        !variables.isRequest ||
+        ([object.spec.from.?owner.orValue(''), object.spec.to.?owner.orValue('')]
+          .exists(o, o == request.userInfo.username) &&
+         (request.operation == 'CREATE' ||
+          [oldObject.spec.from.?owner.orValue(''), oldObject.spec.to.?owner.orValue('')]
+            .exists(o, o == request.userInfo.username)))
+      message: "this request isn't yours"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-sessions
+spec:
+  policyName: tiny-member-sessions
+  validationActions: ["Deny"]
+---
+# A member's helper runs in the greenhouse's sandbox: the runtime class
+# the owner set in tiny-settings (runtimeClass). A helper that kept its
+# class after the owner changed the default stays hers to work on.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-sandbox
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  validations:
+    - expression: >-
+        object.spec.?runtimeClassName.orValue('') == params.?data.?runtimeClass.orValue('') ||
+        (request.operation == 'UPDATE' &&
+          object.spec.?runtimeClassName.orValue('') == oldObject.spec.?runtimeClassName.orValue(''))
+      message: "only the owner can change this"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-sandbox
+spec:
+  policyName: tiny-member-sandbox
+  paramRef:
+    name: tiny-settings
+    parameterNotFoundAction: Deny
+  validationActions: ["Deny"]
+---
+# A member's helper reaches MCP servers only at hosts the owner already
+# allowed (tiny-egress-allow, one host per line, a leading dot for
+# subdomains). Servers started inside the helper (command) pass. Without
+# the egress proxy there is no allow-list and nothing to check.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-mcp
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  variables:
+    - name: hosts
+      expression: >-
+        params.?data.?hosts.orValue('').split('\n').map(l, l.trim()).filter(l, l != '')
+  validations:
+    - expression: >-
+        (request.operation == 'UPDATE' && object.spec.?mcpServers == oldObject.spec.?mcpServers) ||
+        object.spec.?mcpServers.orValue([]).all(s, !has(s.url) ||
+          (isURL(s.url) && variables.hosts.exists(h, url(s.url).getHostname() == h ||
+            (h.startsWith('.') && url(s.url).getHostname().endsWith(h)))))
+      message: "that address isn't allowed in this greenhouse; only the owner can allow it"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-mcp
+spec:
+  policyName: tiny-member-mcp
+  paramRef:
+    name: tiny-egress-allow
+    parameterNotFoundAction: Allow
+  validationActions: ["Deny"]

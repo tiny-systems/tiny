@@ -22,7 +22,13 @@ The manifest also holds the tiny-member Role: what a member's key
 (Store.AddMember, tiny member add) may do. It covers helpers, cards,
 requests and channels, plus reads in the namespace. It grants no Secrets,
 no writes to settings or the fence, no RBAC, and nothing outside the
-namespace.
+namespace. Admission policies narrow it further: a member changes,
+deletes and writes the status of her own helpers and requests only; a
+helper she starts is hers, runs in the greenhouse's default runtime
+class, confined, as the default user, and reaches MCP servers only at
+hosts already on the allow-list. On someone else's helper she may only
+add to its inbox while it is open for collaboration. Nobody, the owner
+included, can change a helper's owner once it has one.
 
 # Owner
 
