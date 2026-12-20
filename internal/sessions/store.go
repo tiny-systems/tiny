@@ -661,6 +661,15 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	if o.User > 0 {
 		se.Spec.User = &o.User
 	}
+	// A member's helper starts only with no secret in it, and with the
+	// greenhouse's own settings: she writes none of them.
+	me, member := s.callerIsMember(ctx)
+	if member {
+		if err := s.checkMemberCreate(ctx, me, o, se); err != nil {
+			return nil, err
+		}
+		o.AllowHosts = false
+	}
 	se.Spec.Unconfined = o.Unconfined
 	se.Spec.RuntimeClassName = o.RuntimeClass
 	se.Spec.IdleSleepMinutes = o.IdleSleep
@@ -682,7 +691,7 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	if len(se.Annotations) == 0 {
 		se.Annotations = nil
 	}
-	if se.Spec.Agent == workload.AgentGemini {
+	if se.Spec.Agent == workload.AgentGemini && !member {
 		if err := s.keepGeminiKeyOut(ctx); err != nil {
 			return nil, err
 		}
@@ -846,7 +855,14 @@ func (s *Store) setAllPaused(ctx context.Context, pause bool) (int, error) {
 func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) error {
 	depName := name + "-agent" // workload.DeploymentName(session)
 	var route workload.EgressRoute
+	reshape := false
 	if replicas > 0 {
+		var err error
+		if reshape, err = s.reshapesOnWake(ctx, name); err != nil {
+			return err
+		}
+	}
+	if reshape {
 		r, err := workload.CurrentEgress(ctx, s.Kube.Client, s.Kube.Namespace)
 		if err != nil {
 			return err
@@ -859,7 +875,7 @@ func (s *Store) scaleWorkload(ctx context.Context, name string, replicas int32) 
 			return err
 		}
 		dep.Spec.Replicas = &replicas
-		if replicas > 0 {
+		if reshape {
 			// Waking: move off a moving default tag onto this client's
 			// release, or the helper downloads the agent image again.
 			workload.RefreshImages(workload.ResolveImages(ctx, s.Kube.Client, s.Kube.Namespace), &dep.Spec.Template.Spec)

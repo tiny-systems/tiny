@@ -156,7 +156,10 @@ func TestCreateOwnerRules(t *testing.T) {
 		"system:serviceaccount:bp:tiny-runner": maksym,
 		admin:                                  admin,
 	} {
-		s, _ := ownerStore(t, caller, map[string]string{settings.KeyOwner: maksym})
+		// Federation keeps the model sign-in out of the helper, so a
+		// member may start one.
+		s, _ := ownerStore(t, caller, map[string]string{settings.KeyOwner: maksym,
+			settings.KeyFederationRule: "r", settings.KeyFederationOrganization: "o"})
 		se, err := s.Create(t.Context(), CreateOpts{Name: "h", Task: "t"})
 		if err != nil {
 			t.Fatal(err)

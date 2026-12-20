@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/roles"
 	"github.com/tiny-systems/tiny/internal/settings"
 )
 
@@ -330,12 +331,16 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 
 	workspace := corev1.VolumeMount{Name: workspaceVolume, MountPath: workspaceMount}
 	tinyHome := corev1.VolumeMount{Name: tinyVolume, MountPath: "/tiny"}
-	envSecret := verifiedEnvSecret(ctx, c, s)
 	command := s.Spec.Agent == commandAgent
-	if command {
-		// No model runs here, so no model credentials either: a command
-		// session gets no secrets at all.
-		envSecret = ""
+	// A member's helper holds no secret at all: its model credential stays
+	// in the gateway (or is never stored, under federation), and it gets no
+	// deploy key, no store credentials and no published env secret.
+	member := roles.IsMember(s.Spec.Owner)
+	envSecret := ""
+	if !command && !member {
+		// A command session runs no model, so no model credentials either:
+		// it gets no secrets at all.
+		envSecret = verifiedEnvSecret(ctx, c, s)
 	}
 
 	resources := AgentResources(s.Spec.Resources)
@@ -471,11 +476,15 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 	if envSecret != "" {
 		// The refreshing file external couriers deliver tokens through.
 		podSpec.Volumes = append(podSpec.Volumes, corev1.Volume{
-			Name: "env-secret",
+			Name: envSecretVolume,
 			VolumeSource: corev1.VolumeSource{
 				Secret: &corev1.SecretVolumeSource{SecretName: envSecret},
 			},
 		})
+	}
+	if member {
+		podSpec.Containers[0].EnvFrom = nil
+		dropRepoKeys(&podSpec)
 	}
 	if command {
 		// The command is untrusted and runs unattended: it gets no deploy
@@ -483,9 +492,7 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 		// serves an agent, and a command session has none).
 		podSpec.AutomountServiceAccountToken = ptr(false)
 		podSpec.Containers = podSpec.Containers[:1]
-		podSpec.Containers[0].VolumeMounts = slices.DeleteFunc(podSpec.Containers[0].VolumeMounts,
-			func(m corev1.VolumeMount) bool { return m.Name == repoKeysVolume })
-		podSpec.Volumes = slices.DeleteFunc(podSpec.Volumes, func(v corev1.Volume) bool { return v.Name == repoKeysVolume })
+		dropRepoKeys(&podSpec)
 	}
 	if err := sessionModelAuth(&podSpec, s, command, cfg, cfgErr, proxyIP); err != nil && strict {
 		return corev1.PodSpec{}, nil, err
@@ -498,8 +505,18 @@ func buildPodSpec(ctx context.Context, c client.Client, images Images, s *agents
 	return podSpec, labels, nil
 }
 
+// dropRepoKeys takes the deploy key's volume and its mount out of a pod.
+func dropRepoKeys(pod *corev1.PodSpec) {
+	pod.Containers[0].VolumeMounts = slices.DeleteFunc(pod.Containers[0].VolumeMounts,
+		func(m corev1.VolumeMount) bool { return m.Name == repoKeysVolume })
+	pod.Volumes = slices.DeleteFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == repoKeysVolume })
+}
+
 // repoKeysVolume carries the repo deploy key (RepoKeysSecret) into agent pods.
 const repoKeysVolume = "repo-keys"
+
+// envSecretVolume carries a session's published env secret, as a file.
+const envSecretVolume = "env-secret"
 
 // ModelCredentialSecret holds the namespace's Claude credential when the
 // model gateway is on. Only the egress proxy mounts it; no session pod
@@ -516,7 +533,7 @@ func agentMounts(workspace, tinyHome corev1.VolumeMount, envSecret string) []cor
 	m := []corev1.VolumeMount{workspace, tinyHome,
 		{Name: repoKeysVolume, MountPath: "/tiny-keys", ReadOnly: true}}
 	if envSecret != "" {
-		m = append(m, corev1.VolumeMount{Name: "env-secret", MountPath: "/tiny-env", ReadOnly: true})
+		m = append(m, corev1.VolumeMount{Name: envSecretVolume, MountPath: "/tiny-env", ReadOnly: true})
 	}
 	return m
 }

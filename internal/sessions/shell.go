@@ -52,8 +52,14 @@ func (s *Store) ensureShellPod(ctx context.Context, session string, attempt int)
 			},
 			Spec: corev1.PodSpec{
 				RestartPolicy: corev1.RestartPolicyNever,
+				// Whoever opens it gets a plain shell on the workspace, no
+				// more: no service account token, the helper's own sandbox,
+				// and the restricted container hardening.
+				AutomountServiceAccountToken: ptr(false),
+				RuntimeClassName:             runtimeClassOf(se),
 				SecurityContext: &corev1.PodSecurityContext{
-					FSGroup: ptr(workload.AgentUID),
+					FSGroup:        ptr(workload.AgentUID),
+					SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 				},
 				Volumes: []corev1.Volume{{
 					Name: "workspace",
@@ -67,8 +73,10 @@ func (s *Store) ensureShellPod(ctx context.Context, session string, attempt int)
 					Command:    []string{"sh", "-c", "sleep 43200"}, // half a day, then it reaps itself
 					WorkingDir: "/workspace",
 					SecurityContext: &corev1.SecurityContext{
-						RunAsUser:    ptr(workload.AgentUID),
-						RunAsNonRoot: ptr(true),
+						RunAsUser:                ptr(workload.AgentUID),
+						RunAsNonRoot:             ptr(true),
+						AllowPrivilegeEscalation: ptr(false),
+						Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 					},
 					VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}},
 				}},
@@ -119,3 +127,11 @@ func (s *Store) DeleteShellPod(ctx context.Context, session string) error {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// runtimeClassOf is the session's sandboxed runtime, nil for the node's own.
+func runtimeClassOf(se *agentsv1.Session) *string {
+	if se.Spec.RuntimeClassName == "" {
+		return nil
+	}
+	return ptr(se.Spec.RuntimeClassName)
+}
