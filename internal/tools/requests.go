@@ -201,7 +201,7 @@ func (s *Server) draftCard(ctx context.Context, me *agentsv1.Session, text strin
 func (s *Server) myRequest(ctx context.Context, me *agentsv1.Session, name string) (*agentsv1.Request, agentsv1.Side, error) {
 	r := &agentsv1.Request{}
 	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: s.Namespace, Name: strings.TrimSpace(name)}, r); err != nil {
-		return nil, "", fmt.Errorf("no request named %q; requests lists yours", name)
+		return nil, "", fmt.Errorf("request %s is not yours: it is between %s and %s", r.Name, r.Spec.From.Session, r.Spec.To.Session)
 	}
 	if side, ok := partyOf(me, r); ok {
 		return r, side, nil
@@ -318,19 +318,50 @@ type RequestReadInput struct {
 
 // RequestOutput is one request as its helper reads it.
 type RequestOutput struct {
-	Name       string                    `json:"name"`
-	Title      string                    `json:"title"`
-	Kind       agentsv1.RequestKind      `json:"kind"`
-	State      agentsv1.RequestState     `json:"state"`
-	Resolution string                    `json:"resolution,omitempty"`
-	From       agentsv1.RequestParty     `json:"from"`
-	To         agentsv1.RequestParty     `json:"to"`
-	MySide     agentsv1.Side             `json:"mySide"`
-	WaitsForMe bool                      `json:"waitsForMe"`
-	Plan       string                    `json:"plan,omitempty"`
-	Delivered  string                    `json:"delivered,omitempty"`
-	HandledIn  string                    `json:"handledIn,omitempty"`
-	Messages   []agentsv1.RequestMessage `json:"messages,omitempty"`
+	Name       string                `json:"name"`
+	Title      string                `json:"title"`
+	Kind       agentsv1.RequestKind  `json:"kind"`
+	State      agentsv1.RequestState `json:"state"`
+	Resolution string                `json:"resolution,omitempty"`
+	From       agentsv1.RequestParty `json:"from"`
+	To         agentsv1.RequestParty `json:"to"`
+	MySide     agentsv1.Side         `json:"mySide"`
+	WaitsForMe bool                  `json:"waitsForMe"`
+	Plan       string                `json:"plan,omitempty"`
+	Delivered  string                `json:"delivered,omitempty"`
+	HandledIn  string                `json:"handledIn,omitempty"`
+	Messages   []MessageOutput       `json:"messages,omitempty"`
+}
+
+// MessageOutput is one message of a request's thread. It mirrors
+// agentsv1.RequestMessage with a plain time: metav1.Time embeds time.Time,
+// which the tool schema inference refuses ("custom schema for embedded
+// struct"), and that refusal made every tool call of the sidecar panic.
+type MessageOutput struct {
+	ID         string          `json:"id"`
+	Side       agentsv1.Side   `json:"side"`
+	Intent     agentsv1.Intent `json:"intent"`
+	Text       string          `json:"text"`
+	Options    []string        `json:"options,omitempty"`
+	Chosen     string          `json:"chosen,omitempty"`
+	ApprovedBy string          `json:"approvedBy,omitempty"`
+	At         time.Time       `json:"at,omitzero"`
+	Link       string          `json:"link,omitempty"`
+	Accepts    string          `json:"accepts,omitempty"`
+}
+
+func messageOutputs(ms []agentsv1.RequestMessage) []MessageOutput {
+	if len(ms) == 0 {
+		return nil
+	}
+	out := make([]MessageOutput, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, MessageOutput{
+			ID: m.ID, Side: m.Side, Intent: m.Intent, Text: m.Text, Options: m.Options, Chosen: m.Chosen,
+			ApprovedBy: m.ApprovedBy, At: m.At.Time, Link: m.Link, Accepts: m.Accepts,
+		})
+	}
+	return out
 }
 
 func (s *Server) requestRead(ctx context.Context, _ *mcp.CallToolRequest, in RequestReadInput) (*mcp.CallToolResult, RequestOutput, error) {
@@ -398,7 +429,7 @@ func requestOutput(r *agentsv1.Request, side agentsv1.Side) RequestOutput {
 	return RequestOutput{
 		Name: r.Name, Title: r.Spec.Title, Kind: r.Spec.Kind, State: r.Status.State, Resolution: r.Status.Resolution,
 		From: r.Spec.From, To: r.Spec.To, MySide: side, WaitsForMe: waitsFor(r, side),
-		Plan: r.Status.Plan, Delivered: r.Status.Delivered, HandledIn: r.Status.HandledIn, Messages: r.Status.Messages,
+		Plan: r.Status.Plan, Delivered: r.Status.Delivered, HandledIn: r.Status.HandledIn, Messages: messageOutputs(r.Status.Messages),
 	}
 }
 
