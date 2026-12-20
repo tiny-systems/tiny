@@ -409,6 +409,11 @@ func (s *Store) Answer(ctx context.Context, questionName, answer string) error {
 	if q.Answered() {
 		return fmt.Errorf("question %s was already answered (%q by %s)", q.Name, q.Status.Answer, orDefault(q.Status.AnsweredBy, "someone"))
 	}
+	if q.Spec.Action != nil {
+		if err := s.VerifyCard(ctx, q); err != nil {
+			return err
+		}
+	}
 	// Claim the card first: once the answer is on it, no other client can
 	// answer it, so an action runs once however many people press allow.
 	now := metav1.Now()

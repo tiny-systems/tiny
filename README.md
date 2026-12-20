@@ -413,7 +413,10 @@ greenhouse's owner, the person who ran `tiny init`.
 helper keeps to its own owner either way: `session_list` and `await_reply`
 show it only helpers of the same owner, `session_send` reaches only those
 (another person's helper is asked through `request_open`), and every card
-it makes is for its owner alone. Its agent holds no key to the cluster;
+it makes is for its owner alone. A card that asks to do something runs
+only while its helper is still there and the card is for that helper's
+owner; otherwise it shows without its buttons and can only be answered in
+words. Its agent holds no key to the cluster;
 the tiny-mcp sidecar holds the helper's and relays its few calls. A helper
 made before this release narrows the next time it wakes, resumes or
 restarts. People are another matter: the app lists every session on the

@@ -92,6 +92,9 @@ func ensureRuntime(ctx context.Context, k *kube.Client) error {
 	// its next tiny init).
 	if installed {
 		printOwner(ctx, store)
+		if err := store.RecordHelperSidecar(ctx); err != nil {
+			return err
+		}
 	}
 	return nil
 }

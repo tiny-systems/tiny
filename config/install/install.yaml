@@ -543,6 +543,14 @@ spec:
             variables.oldInbox.slice(1, size(variables.oldInbox)))) &&
         !variables.oldInbox.exists(m, m.id == variables.newInbox[size(variables.newInbox) - 1].id)
   validations:
+    # Her helper goes with everything it runs: a Session taken away with
+    # its pods left running would leave a pod speaking for a helper that
+    # is gone (tiny-session-question can only check helpers that are).
+    - expression: >-
+        !variables.session || request.operation != 'DELETE' ||
+        (request.?options.?propagationPolicy.orValue('') != 'Orphan' &&
+         !request.?options.?orphanDependents.orValue(false))
+      message: "a helper goes with everything it runs"
     - expression: >-
         !variables.session || request.operation != 'CREATE' ||
         object.spec.?owner.orValue('') == request.userInfo.username

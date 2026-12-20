@@ -162,27 +162,37 @@ func newInitCmd() *cobra.Command {
 			if err := applyRuntime(ctx, k); err != nil {
 				return err
 			}
-			// Same namespace defaults tiny new applies on first contact.
-			// init is the explicit, reviewable path to the same state, so
-			// it must not leave a namespace less contained than the
-			// implicit one does.
-			store := newStore(k)
-			if err := store.EnsureNamespaceDefaults(ctx); err != nil {
-				fmt.Printf("  ! egress policy not applied: %v\n", err)
-			}
-			printOwner(ctx, store)
-			// Add-ons already switched on get this CLI's spec for them —
-			// the only upgrade path, since nothing runs to do it later.
-			if err := store.ReapplyAddons(ctx); err != nil {
-				fmt.Printf("  ! add-ons not re-applied: %v\n", err)
-			} else {
-				fmt.Println("  ✓ add-ons match the switchboard")
+			if err := initNamespace(ctx, newStore(k)); err != nil {
+				return err
 			}
 			fmt.Println("  ✓ runtime installed")
 			fmt.Printf("  start a session:  tiny new \"your task\" -n %s\n", k.Namespace)
 			return nil
 		},
 	}
+}
+
+// initNamespace is what tiny init does in the namespace once the runtime
+// is applied. Same namespace defaults tiny new applies on first contact:
+// init is the explicit, reviewable path to the same state, so it must not
+// leave a namespace less contained than the implicit one does.
+func initNamespace(ctx context.Context, store *sessions.Store) error {
+	if err := store.EnsureNamespaceDefaults(ctx); err != nil {
+		fmt.Printf("  ! egress policy not applied: %v\n", err)
+	}
+	printOwner(ctx, store)
+	// The sidecar this release's helpers run: a member's may run no other.
+	if err := store.RecordHelperSidecar(ctx); err != nil {
+		return err
+	}
+	// Add-ons already switched on get this CLI's spec for them — the only
+	// upgrade path, since nothing runs to do it later.
+	if err := store.ReapplyAddons(ctx); err != nil {
+		fmt.Printf("  ! add-ons not re-applied: %v\n", err)
+	} else {
+		fmt.Println("  ✓ add-ons match the switchboard")
+	}
+	return nil
 }
 
 // printOwner records the greenhouse's owner (see Store.EnsureOwner) and

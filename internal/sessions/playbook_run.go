@@ -321,7 +321,7 @@ func (s *Store) createHumanSeat(ctx context.Context, b *runBuild, g playbook.Sea
 		ObjectMeta: metav1.ObjectMeta{GenerateName: b.lead + "-vote-", Namespace: s.Kube.Namespace,
 			Labels: map[string]string{playbook.RunLabel: b.lead, workload.SessionLabel: b.lead}},
 		Spec: agentsv1.QuestionSpec{Text: text, Options: slices.Clone(b.p.Verdict.Options), For: slices.Clone(g.For),
-			ClosesAt: &closes, Session: agentsv1.SessionRef{Name: b.lead, Kind: "Session"}},
+			ClosesAt: &closes, Session: agentsv1.SessionRef{Name: b.lead, Kind: kindSession}},
 	}
 	if err := s.Kube.Client.Create(ctx, q); err != nil {
 		return agentsv1.RunSeat{}, fmt.Errorf("ask the teammate seat: %w", err)

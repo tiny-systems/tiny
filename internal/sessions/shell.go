@@ -121,7 +121,7 @@ func shellPodFor(se *agentsv1.Session) *corev1.Pod {
 			// The session owns the shell pod: deleting the session sweeps it.
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: agentsv1.GroupVersion.String(),
-				Kind:       "Session",
+				Kind:       kindSession,
 				Name:       se.Name,
 				UID:        se.UID,
 				Controller: ptr(true),

@@ -273,6 +273,10 @@ var memberTokenRows = []struct {
 	{"take the cluster's token back", narrowX(func(d *appsv1.Deployment) {
 		d.Spec.Template.Spec.AutomountServiceAccountToken = nil
 	}), startsWith},
+	{"take her helper away and leave its pods running", func(ctx context.Context, r *memberRig) error {
+		s := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p("hers")}}
+		return r.c.Delete(ctx, s, client.PropagationPolicy(metav1.DeletePropagationOrphan), client.DryRunAll)
+	}, "a helper goes with everything it runs"},
 	{"open a shell in her helper's sidecar", func(ctx context.Context, r *memberRig) error {
 		return connectTo(ctx, r.cs, r.helperPodName(), "exec", "tiny-mcp")
 	}, "only the owner can open that"},

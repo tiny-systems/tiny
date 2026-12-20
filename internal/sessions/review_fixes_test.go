@@ -32,7 +32,7 @@ func TestAnswerClaimsBeforeActing(t *testing.T) {
 	var order []string
 	s, _ := modelAuthStore(t)
 	s.Kube.Client = clientfake.NewClientBuilder().WithScheme(s.Kube.Client.Scheme()).
-		WithObjects(switchboard(map[string]string{}), node("64Gi"), agentEnv(map[string]string{geminiKey: "k", openAIKey: "k"})).
+		WithObjects(switchboard(map[string]string{}), node("64Gi"), agentEnv(map[string]string{geminiKey: "k", openAIKey: "k"}), asker()).
 		WithStatusSubresource(&agentsv1.Question{}, &agentsv1.Session{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {

@@ -50,14 +50,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/tiny-systems/tiny/internal/kube"
 	"github.com/tiny-systems/tiny/internal/runtimeinstall"
 	"github.com/tiny-systems/tiny/internal/sessions"
 	"github.com/tiny-systems/tiny/internal/settings"
-	"github.com/tiny-systems/tiny/internal/workload"
 )
 
 // Options are switchboard settings Init makes sure of on top of tiny's
@@ -100,7 +98,7 @@ func Init(ctx context.Context, cfg *rest.Config, namespace string, o Options) er
 	if _, err := store.EnsureOwner(ctx); err != nil {
 		return fmt.Errorf("record the greenhouse's owner: %w", err)
 	}
-	if err := recordHelperSidecar(ctx, k.Client, namespace); err != nil {
+	if err := store.RecordHelperSidecar(ctx); err != nil {
 		return err
 	}
 	if o.EgressProxy {
@@ -141,27 +139,6 @@ func Init(ctx context.Context, cfg *rest.Config, namespace string, o Options) er
 			egressPolicy, namespace, err)
 	}
 	return nil
-}
-
-// recordHelperSidecar writes the tiny-mcp image of this release into
-// tiny-settings: helpers run it whoever starts them, and a member's
-// helper may run no other.
-func recordHelperSidecar(ctx context.Context, c client.Client, namespace string) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		cm := &corev1.ConfigMap{}
-		if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: settings.Name}, cm); err != nil {
-			return fmt.Errorf("read %s: %w", settings.Name, err)
-		}
-		want := workload.DefaultSidecarImage()
-		if cm.Data[settings.KeyHelperSidecar] == want {
-			return nil
-		}
-		if cm.Data == nil {
-			cm.Data = map[string]string{}
-		}
-		cm.Data[settings.KeyHelperSidecar] = want
-		return c.Update(ctx, cm)
-	})
 }
 
 // fenceWaitKey and on are the switchboard's fence-wait key and true value.

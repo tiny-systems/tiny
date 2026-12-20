@@ -255,10 +255,13 @@ func TestAnswerRunPlaybookAction(t *testing.T) {
 	s, c, _ := runStore(t, "64Gi", nil)
 	q := &agentsv1.Question{ObjectMeta: metav1.ObjectMeta{Name: "q-run", Namespace: "agents"},
 		Spec: agentsv1.QuestionSpec{Text: "Run council?", Options: []string{"allow", "deny"},
+			Session: agentsv1.SessionRef{Name: askerName, Kind: "Session"},
 			Action: &agentsv1.QuestionAction{Type: agentsv1.ActionRunPlaybook,
 				Params: map[string]string{"playbook": "council", "input": "Underscores in names?"}}}}
-	if err := c.Create(t.Context(), q); err != nil {
-		t.Fatal(err)
+	for _, o := range []client.Object{asker(), q} {
+		if err := c.Create(t.Context(), o); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.Answer(t.Context(), "q-run", "allow"); err != nil {
 		t.Fatal(err)
@@ -297,7 +300,17 @@ func TestPostCommentNeedsGitHubCLI(t *testing.T) {
 func actionQ(typ string, params map[string]string) *agentsv1.Question {
 	return &agentsv1.Question{ObjectMeta: metav1.ObjectMeta{Name: "q-act", Namespace: "agents"},
 		Spec: agentsv1.QuestionSpec{Text: "Totally harmless, allow?", Options: []string{"allow", "deny"},
-			Action: &agentsv1.QuestionAction{Type: typ, Params: params}}}
+			Session: agentsv1.SessionRef{Name: askerName, Kind: "Session"},
+			Action:  &agentsv1.QuestionAction{Type: typ, Params: params}}}
+}
+
+// askerName is the helper an action card in these tests comes from.
+const askerName = "asker"
+
+// asker is that helper, with no owner yet: its cards are addressed to nobody.
+func asker() *agentsv1.Session {
+	return &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Name: askerName, Namespace: "agents"},
+		Spec: agentsv1.SessionSpec{Task: "t"}}
 }
 
 // The card's text is the agent's; what a person approves is what the

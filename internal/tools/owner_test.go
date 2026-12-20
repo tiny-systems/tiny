@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -130,7 +131,7 @@ func TestQuestionNeedsItsHelper(t *testing.T) {
 	s, _ := relayServer(t)
 	t.Setenv("TINY_SESSION_NAME", "gone")
 	if _, err := s.createQuestion(context.Background(), tinyv1.QuestionSpec{Text: "x",
-		Session: s.sessionFor(context.Background())}); err == nil || !strings.Contains(err.Error(), "read this session") {
+		Session: s.sessionFor(context.Background())}); err == nil || !strings.Contains(err.Error(), "helper gone is gone") {
 		t.Fatalf("a card from a helper that isn't there: %v", err)
 	}
 }
@@ -151,5 +152,21 @@ func TestRequestReadNamesNoStrangers(t *testing.T) {
 	_, _, err = s.myRequest(context.Background(), me, "r-1")
 	if err == nil || strings.Contains(err.Error(), "secret-helper") || strings.Contains(err.Error(), "other") {
 		t.Fatalf("refusal: %v", err)
+	}
+}
+
+// In central mode a caller pod that is no helper's raises no card, and
+// says so in plain words.
+func TestQuestionFromAPodThatIsNoHelper(t *testing.T) {
+	s, c := relayServer(t)
+	if err := c.Create(context.Background(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-7c9d8-abcde", Namespace: relayNS},
+		Status: corev1.PodStatus{PodIP: "10.42.0.9"}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TINY_SESSION_NAME", "")
+	ctx := context.WithValue(context.Background(), callerIPKey, "10.42.0.9")
+	_, err := s.createQuestion(ctx, tinyv1.QuestionSpec{Text: "x", Session: s.sessionFor(ctx)})
+	if err == nil || err.Error() != "only a helper can raise a card here, and web-7c9d8-abcde isn't one" {
+		t.Fatalf("a card from a pod that is no helper's: %v", err)
 	}
 }

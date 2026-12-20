@@ -31,6 +31,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
@@ -516,9 +517,14 @@ func (s *Server) createQuestion(ctx context.Context, spec tinyv1.QuestionSpec) (
 	// A helper's cards go to its own owner, and only they can answer
 	// (tiny-session-question holds a helper's token to it).
 	if len(spec.For) == 0 && spec.Session.Name != "" && spec.Session.Name == s.sessionFor(ctx).Name {
-		me, err := s.self(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("create question: %w", err)
+		if spec.Session.Kind != kindSession {
+			return nil, fmt.Errorf("only a helper can raise a card here, and %s isn't one", spec.Session.Name)
+		}
+		me := &tinyv1.Session{}
+		if err := s.Client.Get(ctx, s.key(spec.Session.Name), me); apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("helper %s is gone, so its card has nobody to go to", spec.Session.Name)
+		} else if err != nil {
+			return nil, fmt.Errorf("can't read helper %s to address its card: %w", spec.Session.Name, err)
 		}
 		if me.Spec.Owner != "" {
 			q.Spec.For = []string{me.Spec.Owner}
