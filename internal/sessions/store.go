@@ -30,6 +30,7 @@ import (
 	"github.com/tiny-systems/tiny/internal/actions"
 	"github.com/tiny-systems/tiny/internal/addons"
 	"github.com/tiny-systems/tiny/internal/kube"
+	"github.com/tiny-systems/tiny/internal/roles"
 	"github.com/tiny-systems/tiny/internal/workload"
 )
 
@@ -594,6 +595,24 @@ func checkHeadless(o CreateOpts) error {
 	return nil
 }
 
+// defaultOwner is who a new helper works for when the caller names
+// nobody: a member owns what she creates; a service account (a runner, a
+// CI job) is no person, so its helpers go to the greenhouse's owner, whose
+// cards they hold; anyone else owns what they create. Best effort: a
+// client that can't tell who it is still creates the helper, unowned, and
+// the next tiny init gives it to the greenhouse's owner.
+func (s *Store) defaultOwner(ctx context.Context) string {
+	id, err := s.Me(ctx)
+	if err != nil {
+		return ""
+	}
+	if !roles.IsMember(id.Username) && strings.HasPrefix(id.Username, serviceAccountPrefix) {
+		owner, _ := s.GreenhouseOwner(ctx)
+		return owner
+	}
+	return id.Username
+}
+
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
 	var channelMCP []agentsv1.MCPServer
 	if o.Channel != "" {
@@ -650,13 +669,7 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	}
 	se.Spec.Owner = o.Owner
 	if se.Spec.Owner == "" {
-		// Best effort: a client that can't tell who it is still creates
-		// the session; an unowned session is claimed by the first person
-		// to switch its collaboration on. A service account is no person:
-		// a session it owned would hold cards nobody can answer.
-		if id, err := s.Me(ctx); err == nil && !strings.HasPrefix(id.Username, serviceAccountPrefix) {
-			se.Spec.Owner = id.Username
-		}
+		se.Spec.Owner = s.defaultOwner(ctx)
 	}
 	if o.Name != "" {
 		se.Name = o.Name

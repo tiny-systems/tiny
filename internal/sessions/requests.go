@@ -29,7 +29,8 @@ const maxMessageText = 4000
 
 // SetCollaboration opens or closes a session to requests from other
 // people's sessions. Only the session's owner may; an unowned session
-// becomes the caller's. Opening needs about: one line saying what the
+// stays unowned (tiny init gives it to the greenhouse's owner). Opening
+// needs about: one line saying what the
 // session can be asked for.
 func (s *Store) SetCollaboration(ctx context.Context, session string, open bool, about string) error {
 	id, err := s.Me(ctx)
@@ -51,7 +52,6 @@ func (s *Store) SetCollaboration(ctx context.Context, session string, open bool,
 		if se.Spec.Owner != "" && se.Spec.Owner != id.Username {
 			return fmt.Errorf("%s belongs to %s; only they can change its collaboration", session, se.Spec.Owner)
 		}
-		se.Spec.Owner = id.Username
 		c := agentsv1.Collaboration{Open: open, About: about}
 		// Closing keeps the line, so its requests still read well.
 		if about == "" && se.Spec.Collaboration != nil {

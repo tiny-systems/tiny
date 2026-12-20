@@ -78,6 +78,9 @@ type Settings struct {
 	// with. Stored as JSON; servers the API server would refuse are left
 	// out, so one bad entry can't stop every new session.
 	MCPServers []agentsv1.MCPServer
+	// Owner is the identity that ran tiny init: the greenhouse's owner,
+	// who alone changes its settings. Empty until recorded.
+	Owner string
 }
 
 // MaxMCPServers is how many servers the greenhouse's list may hold.
@@ -140,6 +143,7 @@ const (
 	KeyFederationAudience       = "federationAudience"
 	KeyRuntimeClass             = "runtimeClass"
 	KeyMCPServers               = "mcpServers"
+	KeyOwner                    = "owner"
 )
 
 // Load reads the switchboard; a missing ConfigMap is all-off, not an error.
@@ -162,6 +166,7 @@ func Load(ctx context.Context, c client.Client, namespace string) (Settings, err
 		RunnerRepo:    cm.Data["runnerRepo"],
 		RuntimeClass:  cm.Data[KeyRuntimeClass],
 		MCPServers:    ParseMCPServers(cm.Data[KeyMCPServers]),
+		Owner:         cm.Data[KeyOwner],
 		ModelGateway:  modelGateway(cm.Data[KeyModelGateway]),
 		GeminiGateway: cm.Data[KeyGeminiGateway] == on,
 		Federation: Federation{

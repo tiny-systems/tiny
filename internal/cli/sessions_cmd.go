@@ -61,6 +61,7 @@ func sessionKube() (*kube.Client, error) {
 // ensureRuntime installs CRDs + manager when absent. One confirmed touch;
 // re-running is a server-side-apply no-op, so it doubles as upgrade.
 func ensureRuntime(ctx context.Context, k *kube.Client) error {
+	installed := false
 	if !runtimeinstall.Installed(ctx, k) {
 		if err := confirmTarget(runtimeinstall.ConfirmPrompt); err != nil {
 			return err
@@ -69,6 +70,7 @@ func ensureRuntime(ctx context.Context, k *kube.Client) error {
 			return err
 		}
 		fmt.Println("  ✓ runtime installed")
+		installed = true
 	}
 	// The CRDs are cluster-scoped, so an installed cluster tells us nothing
 	// about THIS namespace: a second team's namespace still arrives with no
@@ -79,10 +81,17 @@ func ensureRuntime(ctx context.Context, k *kube.Client) error {
 	if missing := runtimeinstall.MissingFields(ctx, k); len(missing) > 0 {
 		fmt.Printf("  ! the tiny runtime on this cluster is older than this CLI (it lacks %s): run `tiny init` to upgrade it\n", strings.Join(missing, ", "))
 	}
-	if err := newStore(k).EnsureNamespaceDefaults(ctx); err != nil {
+	store := newStore(k)
+	if err := store.EnsureNamespaceDefaults(ctx); err != nil {
 		// A namespace that cannot hold a NetworkPolicy is still a namespace
 		// that should run sessions. Say so and carry on.
 		fmt.Printf("  ! egress policy not applied: %v\n", err)
+	}
+	// Whoever installs the runtime here owns the greenhouse, as with
+	// tiny init; an installed one already has its owner (or gets it at
+	// its next tiny init).
+	if installed {
+		printOwner(ctx, store)
 	}
 	return nil
 }

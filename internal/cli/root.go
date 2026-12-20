@@ -169,6 +169,7 @@ func newInitCmd() *cobra.Command {
 			if err := store.EnsureNamespaceDefaults(ctx); err != nil {
 				fmt.Printf("  ! egress policy not applied: %v\n", err)
 			}
+			printOwner(ctx, store)
 			// Add-ons already switched on get this CLI's spec for them —
 			// the only upgrade path, since nothing runs to do it later.
 			if err := store.ReapplyAddons(ctx); err != nil {
@@ -181,6 +182,17 @@ func newInitCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// printOwner records the greenhouse's owner (see Store.EnsureOwner) and
+// says who it is, or why it isn't recorded.
+func printOwner(ctx context.Context, store *sessions.Store) {
+	owner, err := store.EnsureOwner(ctx)
+	if err != nil {
+		fmt.Printf("  ! owner not recorded: %v\n", err)
+		return
+	}
+	fmt.Printf("  ✓ owner: %s\n", owner)
 }
 
 // targetContext returns the context to act on — the pinned one.

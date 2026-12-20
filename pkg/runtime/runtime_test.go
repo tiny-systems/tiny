@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -15,6 +16,8 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 )
 
 // TestInitInstallsAFencedRuntime runs Init against a real API server with
@@ -31,10 +34,8 @@ func TestInitInstallsAFencedRuntime(t *testing.T) {
 	t.Cleanup(func() { _ = env.Stop() })
 
 	ctx := context.Background()
-	for i := range 2 {
-		if err := Init(ctx, cfg, "bp", Options{}); err != nil {
-			t.Fatalf("run %d: %v", i+1, err)
-		}
+	if err := Init(ctx, cfg, "bp", Options{}); err != nil {
+		t.Fatalf("run 1: %v", err)
 	}
 
 	scheme := runtime.NewScheme()
@@ -44,9 +45,34 @@ func TestInitInstallsAFencedRuntime(t *testing.T) {
 	if err := apiextensionsv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	if err := agentsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
 	c, err := client.New(cfg, client.Options{Scheme: scheme})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A helper from before owners: the upgrade gives it to the owner.
+	old := &agentsv1.Session{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "old"},
+		Spec:       agentsv1.SessionSpec{Task: "t"},
+	}
+	if err := c.Create(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := Init(ctx, cfg, "bp", Options{}); err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	review := &authenticationv1.SelfSubjectReview{}
+	if err := c.Create(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	me := review.Status.UserInfo.Username
+	if err := c.Get(ctx, client.ObjectKeyFromObject(old), old); err != nil {
+		t.Fatal(err)
+	}
+	if me == "" || old.Spec.Owner != me {
+		t.Errorf("old helper's owner = %q, want the admin %q", old.Spec.Owner, me)
 	}
 	for name, obj := range map[string]struct {
 		key client.ObjectKey
@@ -70,6 +96,9 @@ func TestInitInstallsAFencedRuntime(t *testing.T) {
 	}
 	if cm.Data["egress"] != "true" {
 		t.Errorf("settings egress = %q, want true", cm.Data["egress"])
+	}
+	if cm.Data["owner"] != me {
+		t.Errorf("settings owner = %q, want the admin %q", cm.Data["owner"], me)
 	}
 }
 

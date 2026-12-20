@@ -15,6 +15,14 @@ admission policy that confines idle sleep), so the caller needs
 cluster-admin or close to it. The policy needs Kubernetes 1.30 or newer. Inside the namespace it writes a
 ServiceAccount, the tiny-settings ConfigMap, the egress NetworkPolicy and
 whatever add-ons the switchboard already has on.
+
+# Owner
+
+The identity Init runs as is recorded as the greenhouse's owner in
+tiny-settings, unless an owner is already recorded. Every helper with no
+owner is given to the greenhouse's owner, and every unanswered card from
+an owned helper that names nobody is addressed to that helper's owner.
+A member's key (tiny-member-<name>) can't run Init.
 */
 package runtime
 
@@ -67,6 +75,11 @@ func Init(ctx context.Context, cfg *rest.Config, namespace string, o Options) er
 	store := &sessions.Store{Kube: k}
 	if err := store.EnsureNamespaceDefaults(ctx); err != nil {
 		return fmt.Errorf("apply the namespace defaults: %w", err)
+	}
+	// The identity running Init owns the greenhouse (unless one is already
+	// recorded); helpers and cards from before owners get it.
+	if _, err := store.EnsureOwner(ctx); err != nil {
+		return fmt.Errorf("record the greenhouse's owner: %w", err)
 	}
 	if o.EgressProxy {
 		set, err := store.LoadSettings(ctx)

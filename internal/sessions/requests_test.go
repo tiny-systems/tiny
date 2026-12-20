@@ -189,9 +189,7 @@ func TestCreateRecordsOwner(t *testing.T) {
 }
 
 func TestSetCollaborationOwnerOnly(t *testing.T) {
-	loose := session("loose", "Running", time.Hour, time.Now())
-	loose.Namespace = "agents"
-	mk, yu, c := requestFixture(t, nil, &loose)
+	mk, yu, c := requestFixture(t, nil)
 	ctx := t.Context()
 
 	if err := yu.SetCollaboration(ctx, devName, false, ""); err == nil || !strings.Contains(err.Error(), maksym) {
@@ -212,12 +210,23 @@ func TestSetCollaborationOwnerOnly(t *testing.T) {
 		t.Fatalf("collaboration after closing = %+v", se.Spec.Collaboration)
 	}
 
+}
+
+// Opening collaboration on an unowned helper no longer claims it: owners
+// are fixed by the greenhouse (tiny init gives unowned helpers to its
+// owner), never by whoever opens first.
+func TestSetCollaborationKeepsUnowned(t *testing.T) {
+	loose := session("loose", "Running", time.Hour, time.Now())
+	loose.Namespace = "agents"
+	_, yu, c := requestFixture(t, nil, &loose)
+	ctx := t.Context()
 	if err := yu.SetCollaboration(ctx, "loose", true, "anything"); err != nil {
 		t.Fatal(err)
 	}
+	se := &agentsv1.Session{}
 	_ = c.Get(ctx, client.ObjectKey{Namespace: "agents", Name: "loose"}, se)
-	if se.Spec.Owner != yuliya || !se.Spec.Collaboration.Open || se.Spec.Collaboration.About != "anything" {
-		t.Fatalf("unowned session after claiming = owner %q, %+v", se.Spec.Owner, se.Spec.Collaboration)
+	if se.Spec.Owner != "" || se.Spec.Collaboration == nil || !se.Spec.Collaboration.Open || se.Spec.Collaboration.About != "anything" {
+		t.Fatalf("unowned session after opening = owner %q, %+v", se.Spec.Owner, se.Spec.Collaboration)
 	}
 }
 
@@ -534,8 +543,8 @@ func TestCreateOnCRDWithoutOwnerLeavesSessionUnowned(t *testing.T) {
 }
 
 // A session a service account creates (tiny deliver --ensure in the
-// in-cluster runner) belongs to no person: its cards would be
-// unanswerable.
+// in-cluster runner) on a greenhouse with no recorded owner belongs to no
+// person: a service account's cards would be unanswerable.
 func TestCreateByServiceAccountLeavesSessionUnowned(t *testing.T) {
 	s, _ := channelStore(t, nil)
 	s.SetIdentity(Identity{Username: "system:serviceaccount:agents:runner"})
