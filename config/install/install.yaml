@@ -1022,6 +1022,50 @@ spec:
         tinysystems.io/runtime: "true"
   validationActions: ["Deny"]
 ---
+# tiny-member-sandbox holds only in labelled namespaces, and bindings are
+# cluster-wide: upgrading one greenhouse brings the scoped binding to
+# every other greenhouse on the cluster before each is labelled (its next
+# tiny init). Until then a member there would start helpers unchecked.
+# This closes that gap: a member writes sessions, Deployments and pods
+# (tiny-member-sandbox's resources) only in a labelled namespace. No
+# params, so nothing to miss.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tiny-member-greenhouse
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["agents.tinysystems.io"]
+        apiVersions: ["*"]
+        resources: ["sessions"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        resources: ["deployments"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["pods"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: tiny-member-identity
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':tiny-member-')
+  validations:
+    - expression: >-
+        namespaceObject.metadata.?labels[?'tinysystems.io/runtime'].orValue('') == 'true'
+      message: "the owner needs to update this greenhouse before members can start helpers here"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tiny-member-greenhouse
+spec:
+  policyName: tiny-member-greenhouse
+  validationActions: ["Deny"]
+---
 # A member's helper reaches MCP servers only at hosts the owner already
 # allowed (tiny-egress-allow, one host per line, a leading dot for
 # subdomains). Servers started inside the helper (command) pass. Without

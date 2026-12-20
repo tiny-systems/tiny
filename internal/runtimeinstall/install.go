@@ -37,6 +37,7 @@ import (
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 	"github.com/tiny-systems/tiny/config"
 	"github.com/tiny-systems/tiny/internal/kube"
+	"github.com/tiny-systems/tiny/internal/settings"
 )
 
 // ConfirmPrompt is what the CLI shows before first-contact install — kept
@@ -136,7 +137,37 @@ func Apply(ctx context.Context, restCfg *rest.Config, namespace string) error {
 	// Stamp last: the namespace apply above left no stamp (same field
 	// manager), so a run that stopped part-way reads as outdated.
 	nsObj.SetAnnotations(stampAnnotations(Version()))
-	return apply(ctx, dyn, mapper, nsObj, "")
+	if err := apply(ctx, dyn, mapper, nsObj, ""); err != nil {
+		return err
+	}
+	labelGreenhouses(ctx, dyn)
+	return nil
+}
+
+// labelGreenhouses marks every other greenhouse on the cluster
+// (settings.RuntimeLabel) as far as the caller may. The member sandbox's
+// binding just applied is cluster-wide and holds only in labelled
+// namespaces; until a greenhouse is labelled its members are refused
+// outright (tiny-member-greenhouse), so this spares its owner the wait
+// for their own tiny init. Only namespaces whose tiny-settings exists:
+// with the label and without it, the sandbox refuses every pod there,
+// the owner's too. Best effort: a caller who may not list ConfigMaps
+// cluster-wide or patch a namespace leaves it to that namespace's next
+// tiny init; nothing here stops the install.
+func labelGreenhouses(ctx context.Context, dyn dynamic.Interface) {
+	cms, err := dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).
+		List(ctx, metav1.ListOptions{FieldSelector: "metadata.name=" + settings.Name})
+	if err != nil {
+		return
+	}
+	patch := []byte(`{"metadata":{"labels":{"` + settings.RuntimeLabel + `":"true"}}}`)
+	nss := dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"})
+	for _, cm := range cms.Items {
+		if cm.GetName() != settings.Name {
+			continue
+		}
+		_, _ = nss.Patch(ctx, cm.GetNamespace(), types.MergePatchType, patch, metav1.PatchOptions{FieldManager: "tiny"})
+	}
 }
 
 func sortForApply(objs []*unstructured.Unstructured) {
