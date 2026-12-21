@@ -6,7 +6,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -63,7 +65,10 @@ func newMCPCmd() *cobra.Command {
 				}
 				return nil
 			case args[0] == wordAdd && len(args) == 3 && dash < 0:
-				return mcpSave(ctx, store, channel, where, upsert(list, agentsv1.MCPServer{Name: args[1], URL: args[2]}), "added "+args[1])
+				if err := mcpSave(ctx, store, channel, where, upsert(list, agentsv1.MCPServer{Name: args[1], URL: args[2]}), "added "+args[1]); err != nil {
+					return err
+				}
+				return allowMCPHost(ctx, store, args[2])
 			case args[0] == wordAdd && dash == 2 && len(args) > 2:
 				m := agentsv1.MCPServer{Name: args[1], Command: args[2], Args: args[3:]}
 				return mcpSave(ctx, store, channel, where, upsert(list, m), "added "+args[1])
@@ -79,6 +84,27 @@ func newMCPCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&channel, "channel", "", "a channel's servers instead of the greenhouse's")
 	return cmd
+}
+
+// allowMCPHost puts a server's site on the egress allow-list, as the app
+// does: helpers couldn't reach it otherwise, and a member's helper is
+// refused a server whose site isn't allowed. Nothing to do without the
+// allow-list.
+func allowMCPHost(ctx context.Context, store *sessions.Store, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	added, err := store.AllowHost(ctx, u.Hostname())
+	switch {
+	case errors.Is(err, sessions.ErrNoProxy):
+		return nil
+	case err != nil:
+		return fmt.Errorf("allow %s for it: %w", u.Hostname(), err)
+	case added:
+		fmt.Printf("  ✓ %s allowed: helpers can reach it within a minute or two\n", u.Hostname())
+	}
+	return nil
 }
 
 func mcpList(ctx context.Context, store *sessions.Store, channel string) ([]agentsv1.MCPServer, error) {
