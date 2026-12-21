@@ -13,10 +13,12 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
+	"github.com/tiny-systems/tiny/internal/settings"
 	"github.com/tiny-systems/tiny/internal/workload"
 )
 
@@ -128,4 +130,112 @@ func (s *Store) MCPLogin(ctx context.Context, pod string, servers []agentsv1.MCP
 		return fmt.Errorf("%s gave no sign-in link: %s", m.Name, strings.Join(tail, " "))
 	}
 	return nil
+}
+
+// MCPInheritedAnnotation says which of a session's MCP servers came from
+// its greenhouse or its channel: JSON, server name to "greenhouse" or
+// "channel".
+const MCPInheritedAnnotation = "tinysystems.io/mcp-inherited"
+
+// Where an inherited server came from.
+const (
+	MCPFromGreenhouse = "greenhouse"
+	MCPFromChannel    = "channel"
+)
+
+// withInheritedMCP gives a new session its own servers plus those of its
+// channel and greenhouse, noting which it took. A command session runs no
+// agent to register them with.
+func (s *Store) withInheritedMCP(ctx context.Context, se *agentsv1.Session, o CreateOpts, channel []agentsv1.MCPServer) error {
+	se.Spec.MCPServers = o.MCPServers
+	if len(o.Command) > 0 {
+		return nil
+	}
+	servers, from, err := s.inheritMCP(ctx, o.MCPServers, channel, o.MCPSkip)
+	if err != nil {
+		return err
+	}
+	se.Spec.MCPServers = servers
+	if len(from) > 0 {
+		raw, _ := json.Marshal(from)
+		if se.Annotations == nil {
+			se.Annotations = map[string]string{}
+		}
+		se.Annotations[MCPInheritedAnnotation] = string(raw)
+	}
+	return nil
+}
+
+// maxSessionMCP matches the Session CRD's cap on spec.mcpServers.
+const maxSessionMCP = 16
+
+// inheritMCP adds the channel's and then the greenhouse's servers for
+// every helper to a new session's own, leaving out those it skips and
+// those whose name it already has. It returns where each added one came
+// from. A client that may not read the greenhouse's settings gets the
+// channel's servers only.
+func (s *Store) inheritMCP(ctx context.Context, own, channel []agentsv1.MCPServer, skip []string) ([]agentsv1.MCPServer, map[string]string, error) {
+	cfg, err := settings.Load(ctx, s.Kube.Client, s.Kube.Namespace)
+	if err != nil && !apierrors.IsForbidden(err) {
+		return nil, nil, fmt.Errorf("read the greenhouse's MCP servers: %w", err)
+	}
+	return mergeMCP(own, channel, cfg.MCPServers, skip)
+}
+
+func mergeMCP(own, channel, greenhouse []agentsv1.MCPServer, skip []string) ([]agentsv1.MCPServer, map[string]string, error) {
+	out := slices.Clone(own)
+	have := map[string]bool{}
+	for _, m := range own {
+		have[m.Name] = true
+	}
+	from := map[string]string{}
+	add := func(list []agentsv1.MCPServer, where string) {
+		for _, m := range list {
+			if have[m.Name] || slices.Contains(skip, m.Name) {
+				continue
+			}
+			have[m.Name] = true
+			from[m.Name] = where
+			out = append(out, m)
+		}
+	}
+	add(channel, MCPFromChannel)
+	add(greenhouse, MCPFromGreenhouse)
+	if len(out) > maxSessionMCP {
+		return nil, nil, fmt.Errorf("this helper would have %d MCP servers with the greenhouse's and the project's; a helper can have %d, so leave some out", len(out), maxSessionMCP)
+	}
+	return out, from, nil
+}
+
+// GreenhouseMCP returns the MCP servers every new helper in the
+// greenhouse starts with.
+func (s *Store) GreenhouseMCP(ctx context.Context) ([]agentsv1.MCPServer, error) {
+	cfg, err := settings.Load(ctx, s.Kube.Client, s.Kube.Namespace)
+	return cfg.MCPServers, err
+}
+
+// SetGreenhouseMCP replaces the MCP servers every new helper in the
+// greenhouse starts with. Helpers already running keep theirs.
+func (s *Store) SetGreenhouseMCP(ctx context.Context, servers []agentsv1.MCPServer) error {
+	if err := agentsv1.CheckMCPList(servers, settings.MaxMCPServers); err != nil {
+		return err
+	}
+	raw := ""
+	if len(servers) > 0 {
+		b, err := json.Marshal(servers)
+		if err != nil {
+			return err
+		}
+		raw = string(b)
+	}
+	return s.setSettingKeys(ctx, map[string]string{settings.KeyMCPServers: raw})
+}
+
+// SetChannelMCP replaces the MCP servers every new helper in a channel
+// starts with. Helpers already in it keep theirs.
+func (s *Store) SetChannelMCP(ctx context.Context, name string, servers []agentsv1.MCPServer) error {
+	if err := agentsv1.CheckMCPList(servers, 8); err != nil {
+		return err
+	}
+	return s.editChannel(ctx, name, func(c *agentsv1.Channel) { c.Spec.MCPServers = servers })
 }

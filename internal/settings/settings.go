@@ -7,10 +7,14 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	agentsv1 "github.com/tiny-systems/tiny/api/v1alpha1"
 )
 
 // Name is the ConfigMap every piece of tiny agrees to look at.
@@ -70,6 +74,35 @@ type Settings struct {
 	// gvisor) every new session runs under unless it names its own. Empty
 	// means sessions run on the node's default runtime.
 	RuntimeClass string
+	// MCPServers are MCP servers every new session in the namespace starts
+	// with. Stored as JSON; servers the API server would refuse are left
+	// out, so one bad entry can't stop every new session.
+	MCPServers []agentsv1.MCPServer
+}
+
+// MaxMCPServers is how many servers the greenhouse's list may hold.
+const MaxMCPServers = 8
+
+// ParseMCPServers reads the stored list, keeping the servers that pass
+// Check, each name once.
+func ParseMCPServers(raw string) []agentsv1.MCPServer {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var all []agentsv1.MCPServer
+	if json.Unmarshal([]byte(raw), &all) != nil {
+		return nil
+	}
+	var out []agentsv1.MCPServer
+	seen := map[string]bool{}
+	for _, m := range all {
+		if m.Check() != nil || seen[m.Name] || len(out) == MaxMCPServers {
+			continue
+		}
+		seen[m.Name] = true
+		out = append(out, m)
+	}
+	return out
 }
 
 // Kinds of credential the model gateway can hold.
@@ -106,6 +139,7 @@ const (
 	KeyFederationWorkspace      = "federationWorkspace"
 	KeyFederationAudience       = "federationAudience"
 	KeyRuntimeClass             = "runtimeClass"
+	KeyMCPServers               = "mcpServers"
 )
 
 // Load reads the switchboard; a missing ConfigMap is all-off, not an error.
@@ -127,6 +161,7 @@ func Load(ctx context.Context, c client.Client, namespace string) (Settings, err
 		EgressProxy:   cm.Data["egressProxy"] == on,
 		RunnerRepo:    cm.Data["runnerRepo"],
 		RuntimeClass:  cm.Data[KeyRuntimeClass],
+		MCPServers:    ParseMCPServers(cm.Data[KeyMCPServers]),
 		ModelGateway:  modelGateway(cm.Data[KeyModelGateway]),
 		GeminiGateway: cm.Data[KeyGeminiGateway] == on,
 		Federation: Federation{

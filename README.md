@@ -148,6 +148,16 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
         args: ["@playwright/mcp", "--headless"]
   ```
 
+  Servers every helper should have go on the greenhouse or a channel
+  instead: `tiny mcp add linear https://mcp.linear.app/mcp` (or
+  `tiny mcp --channel website add …`) and every new session in it starts
+  with them, after its own (a server of the same name in `spec.mcpServers`
+  wins). `tiny new --mcp-skip NAME` leaves one out. Sessions already
+  running keep what they started with. The greenhouse's list is kept in
+  the `mcpServers` key of `tiny-settings`, a channel's in its
+  `spec.mcpServers`; the session notes in its `tinysystems.io/mcp-inherited`
+  annotation which servers it took from where.
+
   Every session in the namespace can read these values, because session
   pods are allowed to read Sessions and pods. Keep tokens and passwords
   out of URLs and arguments. With the egress allow-list on, address an

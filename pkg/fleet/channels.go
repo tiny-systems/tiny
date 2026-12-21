@@ -19,6 +19,8 @@ type ChannelView struct {
 	Topic    string `json:"topic,omitempty"`
 	Archived bool   `json:"archived,omitempty"`
 	Helpers  int    `json:"helpers"`
+	// MCPServers are the servers every new helper in it starts with.
+	MCPServers []agentsv1.MCPServer `json:"mcpServers,omitempty"`
 }
 
 // ChannelViews lists the greenhouse's channels. When channels can't be
@@ -46,7 +48,7 @@ func (c *Client) ChannelViews(ctx context.Context) ([]ChannelView, string, error
 	out := make([]ChannelView, 0, len(chans))
 	for _, ch := range chans {
 		out = append(out, ChannelView{Name: ch.Name, Title: ch.Spec.Title, Topic: ch.Spec.Topic,
-			Archived: ch.Spec.Archived, Helpers: count[ch.Name]})
+			Archived: ch.Spec.Archived, Helpers: count[ch.Name], MCPServers: ch.Spec.MCPServers})
 	}
 	return out, "", nil
 }

@@ -57,6 +57,47 @@ spec:
               archived:
                 description: Archived hides the channel; nothing in it is deleted.
                 type: boolean
+              mcpServers:
+                description: |-
+                  MCPServers are MCP servers every helper created in the channel
+                  starts with, next to the greenhouse's own.
+                items:
+                  description: |-
+                    MCPServer is an extra MCP server the agent registers next to tiny's own.
+                    Values are patterned to exclude whitespace, quotes and backslashes: they
+                    are rendered into env vars and codex -c overrides without escaping.
+                  properties:
+                    args:
+                      items:
+                        pattern: ^[^\s"'\\]+$
+                        type: string
+                      type: array
+                    command:
+                      description: Stdio server started inside the agent container.
+                      pattern: ^[^\s"'\\]+$
+                      type: string
+                    name:
+                      pattern: ^[a-z][a-z0-9-]{0,31}$
+                      type: string
+                    url:
+                      description: HTTP endpoint. Mutually exclusive with Command.
+                      pattern: ^https?://[^\s"'\\]+$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set exactly one of url or command
+                    rule: has(self.url) != has(self.command)
+                  - message: the name tiny is reserved for the built-in server
+                    rule: self.name != 'tiny'
+                  - message: args requires command
+                    rule: '!has(self.args) || has(self.command)'
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               title:
                 description: Title is the channel's name for people.
                 maxLength: 80

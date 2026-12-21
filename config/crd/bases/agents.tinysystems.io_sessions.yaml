@@ -143,7 +143,8 @@ spec:
                 description: |-
                   MCPServers are extra MCP servers the agent registers next to tiny's
                   own. Reaches the entrypoint as TINY_MCP_CONFIG (claude) and
-                  TINY_CODEX_MCP_ARGS (codex).
+                  TINY_CODEX_MCP_ARGS (codex). A session created in a greenhouse or
+                  project that lists servers for every helper starts with those too.
                 items:
                   description: |-
                     MCPServer is an extra MCP server the agent registers next to tiny's own.
@@ -176,7 +177,7 @@ spec:
                     rule: self.name != 'tiny'
                   - message: args requires command
                     rule: '!has(self.args) || has(self.command)'
-                maxItems: 8
+                maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
                 - name

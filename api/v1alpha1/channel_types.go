@@ -21,6 +21,13 @@ type ChannelSpec struct {
 	// Archived hides the channel; nothing in it is deleted.
 	// +optional
 	Archived bool `json:"archived,omitempty"`
+	// MCPServers are MCP servers every helper created in the channel
+	// starts with, next to the greenhouse's own.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=8
+	// +optional
+	MCPServers []MCPServer `json:"mcpServers,omitempty"`
 }
 
 // +kubebuilder:object:root=true

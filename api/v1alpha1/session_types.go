@@ -118,10 +118,11 @@ type SessionSpec struct {
 	Schedules []Schedule `json:"schedules,omitempty"`
 	// MCPServers are extra MCP servers the agent registers next to tiny's
 	// own. Reaches the entrypoint as TINY_MCP_CONFIG (claude) and
-	// TINY_CODEX_MCP_ARGS (codex).
+	// TINY_CODEX_MCP_ARGS (codex). A session created in a greenhouse or
+	// project that lists servers for every helper starts with those too.
 	// +listType=map
 	// +listMapKey=name
-	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:MaxItems=16
 	// +optional
 	MCPServers []MCPServer `json:"mcpServers,omitempty"`
 	// NodeSelector pins the session pod to matching nodes — a dedicated

@@ -534,7 +534,12 @@ type CreateOpts struct {
 	// argv once (Agent must be empty or "command").
 	Command []string
 	// MCPServers are extra MCP servers the agent registers next to tiny's.
+	// The greenhouse's and the channel's servers for every helper are
+	// added to them (one of the same name here wins).
 	MCPServers []agentsv1.MCPServer
+	// MCPSkip names greenhouse or channel servers this session goes
+	// without.
+	MCPSkip []string
 	// IdleSleep is minutes of waiting before the session sleeps; nil is
 	// the default, 0 never.
 	IdleSleep *int32
@@ -590,11 +595,13 @@ func checkHeadless(o CreateOpts) error {
 }
 
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
+	var channelMCP []agentsv1.MCPServer
 	if o.Channel != "" {
 		ch, err := s.channel(ctx, o.Channel)
 		if err != nil {
 			return nil, err
 		}
+		channelMCP = ch.Spec.MCPServers
 		// No task means the helper waits for a person: an empty "Your
 		// task:" would start it working on nothing.
 		if strings.TrimSpace(o.Task) != "" {
@@ -638,7 +645,9 @@ func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, er
 	se.Spec.Unconfined = o.Unconfined
 	se.Spec.RuntimeClassName = o.RuntimeClass
 	se.Spec.IdleSleepMinutes = o.IdleSleep
-	se.Spec.MCPServers = o.MCPServers
+	if err := s.withInheritedMCP(ctx, se, o, channelMCP); err != nil {
+		return nil, err
+	}
 	se.Spec.Owner = o.Owner
 	if se.Spec.Owner == "" {
 		// Best effort: a client that can't tell who it is still creates
