@@ -62,9 +62,9 @@ func newMCPCmd() *cobra.Command {
 					}
 				}
 				return nil
-			case args[0] == "add" && len(args) == 3 && dash < 0:
+			case args[0] == wordAdd && len(args) == 3 && dash < 0:
 				return mcpSave(ctx, store, channel, where, upsert(list, agentsv1.MCPServer{Name: args[1], URL: args[2]}), "added "+args[1])
-			case args[0] == "add" && dash == 2 && len(args) > 2:
+			case args[0] == wordAdd && dash == 2 && len(args) > 2:
 				m := agentsv1.MCPServer{Name: args[1], Command: args[2], Args: args[3:]}
 				return mcpSave(ctx, store, channel, where, upsert(list, m), "added "+args[1])
 			case args[0] == "rm" && len(args) == 2:

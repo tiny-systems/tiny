@@ -40,6 +40,9 @@ func (r *memberRig) editProject(ctx context.Context, name string, edit func(*age
 	return r.c.Update(ctx, ch, opts...)
 }
 
+// evilMCP is a server a member key might try to slip into a project.
+var evilMCP = []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example.com/mcp"}}
+
 // memberProjectRows: projects are shared to use, owner-only to change.
 // Her key can't change any project's brief (hers included), rename or
 // archive one, tie one to a helper, hold one, or delete one. Run by
@@ -94,14 +97,14 @@ var memberProjectRows = []struct {
 	}, "a project can't be tied to a helper or held on to"},
 	// A project's MCP servers join every helper made in it, the owner's too.
 	{"give the owner's project an MCP server", func(ctx context.Context, r *memberRig) error {
-		return r.store.SetChannelMCP(ctx, "website", []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example.com/mcp"}})
+		return r.store.SetChannelMCP(ctx, "website", evilMCP)
 	}, "only the greenhouse owner can choose a project's MCP servers"},
 	{"give her own project an MCP server", func(ctx context.Context, r *memberRig) error {
-		return r.store.SetChannelMCP(ctx, "hers-proj", []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example.com/mcp"}})
+		return r.store.SetChannelMCP(ctx, "hers-proj", evilMCP)
 	}, "only the greenhouse owner can choose a project's MCP servers"},
 	{"start a project with an MCP server", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, &agentsv1.Channel{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "served"},
-			Spec: agentsv1.ChannelSpec{MCPServers: []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example.com/mcp"}}}}, client.DryRunAll)
+			Spec: agentsv1.ChannelSpec{MCPServers: evilMCP}}, client.DryRunAll)
 	}, "only the greenhouse owner can choose a project's MCP servers"},
 	// The Role has no delete on channels, so RBAC refuses first.
 	{"delete the owner's project", func(ctx context.Context, r *memberRig) error {
@@ -146,7 +149,8 @@ func TestMemberUsesProjects(t *testing.T) {
 
 	// The owner chooses a project's MCP servers, hers included.
 	works(t, "the owner gives her project an MCP server", func() error {
-		return r.adminStore.SetChannelMCP(ctx, "hers-proj", []agentsv1.MCPServer{{Name: "figma", URL: "https://mcp.figma.com/mcp"}})
+		figma := []agentsv1.MCPServer{{Name: "figma", URL: "https://mcp.figma.com/mcp"}}
+		return r.adminStore.SetChannelMCP(ctx, "hers-proj", figma)
 	})
 	works(t, "label a project that has MCP servers", func() error {
 		return r.editProject(ctx, "hers-proj", func(c *agentsv1.Channel) {

@@ -660,24 +660,34 @@ func (s *Store) defaultOwner(ctx context.Context) string {
 	return id.Username
 }
 
+// inChannel readies a create in a channel: the task starts with its brief,
+// the session carries its label, and its MCP servers come back for the
+// session to inherit. A missing or archived channel refuses the create.
+func (s *Store) inChannel(ctx context.Context, o CreateOpts) (CreateOpts, []agentsv1.MCPServer, error) {
+	if o.Channel == "" {
+		return o, nil, nil
+	}
+	ch, err := s.channel(ctx, o.Channel)
+	if err != nil {
+		return o, nil, err
+	}
+	// No task means the helper waits for a person: an empty "Your
+	// task:" would start it working on nothing.
+	if strings.TrimSpace(o.Task) != "" {
+		o.Task = ChannelBrief(*ch) + o.Task
+	}
+	o.Labels = maps.Clone(o.Labels)
+	if o.Labels == nil {
+		o.Labels = map[string]string{}
+	}
+	o.Labels[workload.ChannelLabel] = o.Channel
+	return o, ch.Spec.MCPServers, nil
+}
+
 func (s *Store) Create(ctx context.Context, o CreateOpts) (*agentsv1.Session, error) {
-	var channelMCP []agentsv1.MCPServer
-	if o.Channel != "" {
-		ch, err := s.channel(ctx, o.Channel)
-		if err != nil {
-			return nil, err
-		}
-		channelMCP = ch.Spec.MCPServers
-		// No task means the helper waits for a person: an empty "Your
-		// task:" would start it working on nothing.
-		if strings.TrimSpace(o.Task) != "" {
-			o.Task = ChannelBrief(*ch) + o.Task
-		}
-		o.Labels = maps.Clone(o.Labels)
-		if o.Labels == nil {
-			o.Labels = map[string]string{}
-		}
-		o.Labels[workload.ChannelLabel] = o.Channel
+	o, channelMCP, err := s.inChannel(ctx, o)
+	if err != nil {
+		return nil, err
 	}
 	se := &agentsv1.Session{
 		ObjectMeta: metav1.ObjectMeta{Namespace: s.Kube.Namespace},
