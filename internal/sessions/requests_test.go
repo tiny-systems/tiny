@@ -26,7 +26,7 @@ import (
 
 const (
 	maksym  = "maksym"
-	rowan  = "rowan"
+	rowan   = "rowan"
 	devName = "dev"
 	poName  = "po"
 	// r1 is the request the reply tests work on.

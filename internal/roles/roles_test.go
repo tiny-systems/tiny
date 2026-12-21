@@ -8,7 +8,7 @@ func TestIsMember(t *testing.T) {
 		"system:admin":                          false,
 		"system:serviceaccount:bp:tiny-session": false,
 		"system:serviceaccount:bp:tiny-memberx": false,
-		"tiny-member-rowan":                    false,
+		"tiny-member-rowan":                     false,
 		"system:serviceaccount:bp:tiny-member-": false,
 	}
 	for u, want := range cases {
