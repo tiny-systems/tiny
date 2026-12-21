@@ -71,8 +71,8 @@
 - Consumes: nothing new.
 
 - [ ] **Step 1: Write the failing tests**
-  - `roles_test.go`: `TestIsMember` — true for `system:serviceaccount:bp:tiny-member-yuliya`; false for `system:admin`, `system:serviceaccount:bp:tiny-session`, `system:serviceaccount:bp:tiny-memberx`, `tiny-member-yuliya`. `TestMemberNameRoundTrip`.
-  - `owner_test.go` (fake client, `SetIdentity`): `TestEnsureOwnerRecordsCaller` (no `owner` key → `system:admin` written, other keys kept); `TestEnsureOwnerKeepsExisting` (`owner: maksym` stays when caller is `system:admin`); `TestEnsureOwnerAssignsUnowned` (two Sessions, one owned by `yuliya`, one unowned → unowned gets the greenhouse owner, `yuliya` kept); `TestEnsureOwnerAddressesOldCards` (unanswered Question of session `s-a` with no `for` → `for == ["system:admin"]`; an answered one untouched; one with `for` set untouched); `TestEnsureOwnerRefusesMember`.
+  - `roles_test.go`: `TestIsMember` — true for `system:serviceaccount:bp:tiny-member-rowan`; false for `system:admin`, `system:serviceaccount:bp:tiny-session`, `system:serviceaccount:bp:tiny-memberx`, `tiny-member-rowan`. `TestMemberNameRoundTrip`.
+  - `owner_test.go` (fake client, `SetIdentity`): `TestEnsureOwnerRecordsCaller` (no `owner` key → `system:admin` written, other keys kept); `TestEnsureOwnerKeepsExisting` (`owner: maksym` stays when caller is `system:admin`); `TestEnsureOwnerAssignsUnowned` (two Sessions, one owned by `rowan`, one unowned → unowned gets the greenhouse owner, `rowan` kept); `TestEnsureOwnerAddressesOldCards` (unanswered Question of session `s-a` with no `for` → `for == ["system:admin"]`; an answered one untouched; one with `for` set untouched); `TestEnsureOwnerRefusesMember`.
   - `TestCreateOwnerRules` in `owner_test.go`: member caller → owner is the member; runner SA `system:serviceaccount:bp:tiny-runner` → greenhouse owner; `system:admin` → `system:admin`.
   - `TestSetCollaborationKeepsUnowned` replaces the claim case in `requests_test.go`: opening an unowned session leaves `spec.owner` empty.
   - Extend `TestInitInstallsAFencedRuntime`: after `Init`, `tiny-settings` `owner` equals the admin's SelfSubjectReview username; a Session created unowned before the second `Init` is owned after it.
@@ -108,10 +108,10 @@
   - `member_test.go`: `TestMemberKeyFile` table `[]struct{ name string; do func(context.Context, *memberRig) error; want string }` where `memberRig` holds the member's `client.Client`, `kubernetes.Interface`, `*sessions.Store`, and the admin's; each row must fail with `want` in the error. `TestOwnerKeyKeepsWorking` — the same rig's admin performs the allowed counterpart of every row and succeeds.
 
 - [ ] **Step 1: Write the failing tests**
-  - `members_test.go`: `TestMemberKubeconfig` — parses back with `clientcmd.Load`; server and CA equal `cfg`'s; token set; context namespace `bp`; `TestAddMemberRefusesBadName` (`Yuliya`, `a_b`, 31 chars).
+  - `members_test.go`: `TestMemberKubeconfig` — parses back with `clientcmd.Load`; server and CA equal `cfg`'s; token set; context namespace `bp`; `TestAddMemberRefusesBadName` (`Rowan`, `a_b`, 31 chars).
   - `member_test.go` rows (RBAC part), each with `want` "forbidden": update `tiny-settings`; create ConfigMap `x`; update `tiny-egress-allow`; get Secret `tiny-agent-env`; list Secrets; create Secret; delete NetworkPolicy `tiny-session-egress`; create Role, RoleBinding, ServiceAccount; patch Namespace `bp`; list Sessions in namespace `other`; get CRD `sessions.agents.tinysystems.io`; delete VAP `tiny-session-sleep`; create Job; member `AddMember("x")`.
-  - `TestMemberKeyIdentity`: the file's SelfSubjectReview username is `roles.MemberUsername("bp","yuliya")`.
-  - `TestTakingBackAKey`: after `RemoveMember("yuliya")` the same file's `List(sessions)` returns Unauthorized; a Session she owned still exists with `spec.owner` unchanged.
+  - `TestMemberKeyIdentity`: the file's SelfSubjectReview username is `roles.MemberUsername("bp","rowan")`.
+  - `TestTakingBackAKey`: after `RemoveMember("rowan")` the same file's `List(sessions)` returns Unauthorized; a Session she owned still exists with `spec.owner` unchanged.
   - `member_test.go` `TestOwnerKeyKeepsWorking` (RBAC part): admin updates `tiny-settings`, reads `tiny-agent-env`.
   - `TestMemberAddNeedsName` (CLI).
 - [ ] **Step 2: Run, expect FAIL** — `KUBEBUILDER_ASSETS=... go test ./pkg/runtime -run 'TestMember|TestTakingBack|TestOwnerKey' -v` and `go test ./internal/sessions ./internal/cli -run Member`.
@@ -236,7 +236,7 @@
   - `relay_test.go`: fake client with `me` (owner `m`), `peer` (owner `m`), `other` (owner `y`): list returns `me`, `peer`; GET `other` → 403; PATCH `me/status` applies; PATCH `peer/status` → 403; DELETE anything → 403; scale of `peer-agent` → 403.
   - `owner_test.go` (tools): `TestQuestionsGoToOwner` (ask_human from a session owned by `m` → `For == ["m"]`); `TestSessionListOnlyMine`; `TestSessionSendRefusesOtherOwner`; `TestAwaitAnswerOnlyOwnQuestions`.
   - `images/agent/relay_test.go`: `TestKubeAPIUsesRelay` (env set → base is relay, no Authorization header sent to an `httptest` server).
-  - `helpers_test.go` (envtest, impersonating `system:serviceaccount:bp:tiny-session` with pod-name extra `s-a-agent-6d4f9c7b8-x2k9p`, `s-a` owned by `system:admin`): creating a Question with `for: [yuliya's username]` → refused; with `session.name: s-b` → refused; with `for: [system:admin]` and session `s-a` → allowed.
+  - `helpers_test.go` (envtest, impersonating `system:serviceaccount:bp:tiny-session` with pod-name extra `s-a-agent-6d4f9c7b8-x2k9p`, `s-a` owned by `system:admin`): creating a Question with `for: [rowan's username]` → refused; with `session.name: s-b` → refused; with `for: [system:admin]` and session `s-a` → allowed.
 - [ ] **Step 2: Run, expect FAIL** — `go test ./internal/workload ./internal/tools ./images/agent -run 'Token|Relay|Owner|Questions|SessionList|SessionSend|AwaitAnswer'` and the envtest run.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS**, `make test lint`.

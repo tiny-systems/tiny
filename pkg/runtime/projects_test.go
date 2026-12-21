@@ -11,7 +11,7 @@ import (
 )
 
 // seedProjects gives the greenhouse the owner's project "website" and,
-// once tiny-member-projects is loaded, yuliya's own "hers-proj", made
+// once tiny-member-projects is loaded, rowan's own "hers-proj", made
 // with her key and a brief.
 func (r *memberRig) seedProjects(t *testing.T) {
 	t.Helper()
@@ -134,7 +134,7 @@ func TestMemberUsesProjects(t *testing.T) {
 	})
 	works(t, "label a project", func() error {
 		return r.editProject(ctx, "website", func(c *agentsv1.Channel) {
-			c.Labels = map[string]string{"tinysystems.io/pinned-by-yuliya": "yes"}
+			c.Labels = map[string]string{"tinysystems.io/pinned-by-rowan": "yes"}
 		})
 	})
 	works(t, "move her helper into the owner's project", func() error {
@@ -154,7 +154,7 @@ func TestMemberUsesProjects(t *testing.T) {
 	})
 	works(t, "label a project that has MCP servers", func() error {
 		return r.editProject(ctx, "hers-proj", func(c *agentsv1.Channel) {
-			c.Labels = map[string]string{"tinysystems.io/pinned-by-yuliya": "yes"}
+			c.Labels = map[string]string{"tinysystems.io/pinned-by-rowan": "yes"}
 		})
 	})
 

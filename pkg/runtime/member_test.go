@@ -29,7 +29,7 @@ import (
 	"github.com/tiny-systems/tiny/internal/settings"
 )
 
-// memberRig is one greenhouse seen through two keys: yuliya's member file
+// memberRig is one greenhouse seen through two keys: rowan's member file
 // and the owner's own.
 type memberRig struct {
 	g     *greenhouse
@@ -49,7 +49,7 @@ type memberRig struct {
 func newMemberRig(t *testing.T) *memberRig {
 	t.Helper()
 	g := startGreenhouse(t)
-	path, c, cs := g.memberKey(t, "yuliya")
+	path, c, cs := g.memberKey(t, "rowan")
 	cfg, err := clientcmd.BuildConfigFromFlags("", path)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ var memberKeyRows = []struct {
 	{"create a RoleBinding", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "x"},
 			RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: "tiny-session"},
-			Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: "tiny-member-yuliya", Namespace: "bp"}}})
+			Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: "tiny-member-rowan", Namespace: "bp"}}})
 	}, "forbidden"},
 	{"create a ServiceAccount", func(ctx context.Context, r *memberRig) error {
 		return r.c.Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "x"}})
@@ -416,7 +416,7 @@ var memberKeyRows = []struct {
 }
 
 // seedHelpers gives the greenhouse what the own-only rows work on: the
-// owner's helper "owners", yuliya's "hers", a request between two other
+// owner's helper "owners", rowan's "hers", a request between two other
 // people's helpers, the sandbox default gvisor, and api.anthropic.com on
 // the allow-list (it is there by default).
 func (r *memberRig) seedHelpers(t *testing.T) {
@@ -491,7 +491,7 @@ func setRuntimeClass(t *testing.T, c client.Client, class string) {
 	}
 }
 
-// newHelper is a helper yuliya may start (hers, in the sandbox), then
+// newHelper is a helper rowan may start (hers, in the sandbox), then
 // changed by edit.
 func (r *memberRig) newHelper(name string, edit func(*agentsv1.Session)) *agentsv1.Session {
 	s := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: r.p(name)},
@@ -690,36 +690,36 @@ func TestOwnerKeyKeepsWorking(t *testing.T) {
 	}
 }
 
-// TestMemberKeyIdentity: the API server knows the file as yuliya's key.
+// TestMemberKeyIdentity: the API server knows the file as rowan's key.
 func TestMemberKeyIdentity(t *testing.T) {
 	g := startGreenhouse(t)
-	_, _, cs := g.memberKey(t, "yuliya")
+	_, _, cs := g.memberKey(t, "rowan")
 	rev, err := cs.AuthenticationV1().SelfSubjectReviews().Create(context.Background(),
 		&authenticationv1.SelfSubjectReview{}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := roles.MemberUsername("bp", "yuliya"); rev.Status.UserInfo.Username != want {
+	if want := roles.MemberUsername("bp", "rowan"); rev.Status.UserInfo.Username != want {
 		t.Fatalf("the file is %q, want %q", rev.Status.UserInfo.Username, want)
 	}
 }
 
-// TestTakingBackAKey: once the owner takes yuliya's key back, the file
+// TestTakingBackAKey: once the owner takes rowan's key back, the file
 // she still holds is refused at once, and her helpers stay hers.
 func TestTakingBackAKey(t *testing.T) {
 	g := startGreenhouse(t)
 	ctx := context.Background()
-	_, c, _ := g.memberKey(t, "yuliya")
+	_, c, _ := g.memberKey(t, "rowan")
 	if err := c.List(ctx, &agentsv1.SessionList{}, client.InNamespace("bp")); err != nil {
 		t.Fatalf("her key before it was taken back: %v", err)
 	}
-	owner := roles.MemberUsername("bp", "yuliya")
+	owner := roles.MemberUsername("bp", "rowan")
 	hers := &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "hers"},
 		Spec: agentsv1.SessionSpec{Task: "t", Owner: owner}}
 	if err := g.admin.Create(ctx, hers); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.adminStore(t).RemoveMember(ctx, "yuliya"); err != nil {
+	if err := g.adminStore(t).RemoveMember(ctx, "rowan"); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, func() error { return c.List(ctx, &agentsv1.SessionList{}, client.InNamespace("bp")) }, "Unauthorized")
@@ -729,10 +729,10 @@ func TestTakingBackAKey(t *testing.T) {
 	if hers.Spec.Owner != owner {
 		t.Errorf("her helper's owner = %q, want %q", hers.Spec.Owner, owner)
 	}
-	if err := g.adminStore(t).RemoveMember(ctx, "yuliya"); err == nil || err.Error() != "no one named yuliya here" {
+	if err := g.adminStore(t).RemoveMember(ctx, "rowan"); err == nil || err.Error() != "no one named rowan here" {
 		t.Errorf("taking it back twice: %v", err)
 	}
-	if err := g.admin.Get(ctx, key("tiny-member-yuliya"), &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
+	if err := g.admin.Get(ctx, key("tiny-member-rowan"), &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
 		t.Errorf("her ServiceAccount: %v", err)
 	}
 }

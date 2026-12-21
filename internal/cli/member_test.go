@@ -20,19 +20,19 @@ func TestMemberAddNeedsName(t *testing.T) {
 
 func TestMemberAddRefusesBadNameBeforeTouchingAnything(t *testing.T) {
 	cmd := newMemberCmd()
-	cmd.SetArgs([]string{"add", "Yuliya"})
+	cmd.SetArgs([]string{"add", "Rowan"})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "lowercase") {
-		t.Fatalf("tiny member add Yuliya: %v, want the name rule", err)
+		t.Fatalf("tiny member add Rowan: %v, want the name rule", err)
 	}
 }
 
 func TestMemberKeyPath(t *testing.T) {
-	if got := memberKeyPath("yuliya", ""); got != "yuliya.kubeconfig" {
+	if got := memberKeyPath("rowan", ""); got != "rowan.kubeconfig" {
 		t.Errorf("default path = %q", got)
 	}
-	if got := memberKeyPath("yuliya", "/tmp/k"); got != "/tmp/k" {
+	if got := memberKeyPath("rowan", "/tmp/k"); got != "/tmp/k" {
 		t.Errorf("explicit path = %q", got)
 	}
 }

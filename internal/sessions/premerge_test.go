@@ -90,7 +90,7 @@ func TestOpenRequestSaysWhenItLeavesAnEmptyRequest(t *testing.T) {
 		},
 	}
 	_, yu, c := requestFixture(t, funcs)
-	draftCard(t, c, "q-open", yuliya, poOpener(devName))
+	draftCard(t, c, "q-open", rowan, poOpener(devName))
 	got := answerResult(t, yu, c)
 	if !strings.Contains(got, "refused first message") || !strings.Contains(got, "couldn't be taken away") {
 		t.Fatalf("result = %q, want both the refusal and the left-over request", got)
@@ -113,7 +113,7 @@ func TestOpenRequestTakesAwayTheEmptyRequest(t *testing.T) {
 		},
 	}
 	_, yu, c := requestFixture(t, funcs)
-	draftCard(t, c, "q-open", yuliya, poOpener(devName))
+	draftCard(t, c, "q-open", rowan, poOpener(devName))
 	if got := answerResult(t, yu, c); !strings.Contains(got, "refused first message") || strings.Contains(got, "taken away") {
 		t.Fatalf("result = %q, want only the refusal", got)
 	}
@@ -126,7 +126,7 @@ func TestOpenRequestTakesAwayTheEmptyRequest(t *testing.T) {
 	}
 }
 
-// answerResult has yuliya send the opener card q-open and returns the
+// answerResult has rowan send the opener card q-open and returns the
 // result recorded on it.
 func answerResult(t *testing.T, yu *Store, c client.Client) string {
 	t.Helper()

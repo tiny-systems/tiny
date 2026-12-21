@@ -6,7 +6,7 @@ Status: reviewed, decisions in (2026-12-16)
 
 Two people work independently, each with their own helpers on a shared
 greenhouse, and talk to each other through those helpers. The first real
-case: Yuliya owns the lumistack product and maintains its website with a
+case: Rowan owns the lumistack product and maintains its website with a
 helper that has the lumistack MCP and no code; Maksym owns the code and
 delivery and is often away from his desk. Today she hands him bugs,
 feature ideas and questions directly.
@@ -49,7 +49,7 @@ open "general questions" session.
   as part of request 7") until a plan is agreed; the builder side marks
   it delivered, the asking side accepts it or reopens it.
 - An open session that is asleep is woken when a message is sent to it.
-- Yuliya does all of this in the desktop app on macOS 12; Maksym in the
+- Rowan does all of this in the desktop app on macOS 12; Maksym in the
   app or on the phone page.
 
 ## Non-goals
@@ -87,7 +87,7 @@ open "general questions" session.
 - Helpers' pods may not wake other sessions: the `tiny-session-sleep`
   policy allows a pod only to scale its own Deployment to 0, and
   `session_send` refuses an asleep peer. That stays.
-- Yuliya's Mac runs macOS 12; the app supports it (0.1.60) and joins the
+- Rowan's Mac runs macOS 12; the app supports it (0.1.60) and joins the
   tailnet with its built-in Tailscale.
 - The greenhouse is `oci` (k3s, Tailscale only); new CRDs or fields need
   `tiny init` once.
@@ -178,7 +178,7 @@ suggested one. The card shows:
 When the owner answers, their client carries out the action with their
 credentials: appends the message (with the chosen option or edited text)
 to the Request, moves the state, wakes the other session if asleep, and
-puts one line in its inbox ("request 12 from Yuliya · website: new reply,
+puts one line in its inbox ("request 12 from Rowan · website: new reply,
 proposed"). "Don't send" tells the helper so; nothing reaches the other
 side. Cards appear wherever questions appear today: the app's waiting
 list and helper chat, notifications, and the phone page.
@@ -200,7 +200,7 @@ refuses a session with a different owner and points to `request_open`.
 ### Waking
 
 The approving client wakes the receiving session, so no helper wakes
-anything. Yuliya's credential may wake Maksym's sessions only while they
+anything. Rowan's credential may wake Maksym's sessions only while they
 are open for collaboration, and may not touch his closed ones at all.
 The request shows "waking" until the session reports running, as the Wake
 button does.
@@ -214,7 +214,7 @@ its open requests as declined with a note.
 
 ### The second person
 
-- **Access:** Yuliya joins Maksym's tailnet (a Tailscale invite) and the
+- **Access:** Rowan joins Maksym's tailnet (a Tailscale invite) and the
   app gets a greenhouse credential with her own identity, revocable on
   its own. Settings gets an "Invite a person" flow that produces it.
 - **What her credential allows:** household trust in v1 (see "How hard
@@ -262,7 +262,7 @@ whatever the tools filter, and can create a card addressed to anyone.
 
 Decision (Maksym, 2026-12-16):
 
-- **People: household trust in v1.** Yuliya's credential is her own
+- **People: household trust in v1.** Rowan's credential is her own
   (per person, revocable, named in answers) but not narrowed; "closed"
   hides sessions from her app and from her helpers' tools. The docs say
   plainly that a person with the greenhouse credential and `kubectl` can

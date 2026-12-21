@@ -43,7 +43,7 @@ func memberStore(t *testing.T) *Store {
 // the greenhouse's namespace, already current.
 func TestMemberKubeconfig(t *testing.T) {
 	cfg := &rest.Config{Host: "https://10.0.0.1:6443", TLSClientConfig: rest.TLSClientConfig{CAData: []byte("ca-bytes")}}
-	raw, err := MemberKubeconfig(cfg, "bp", "yuliya", "tok-123")
+	raw, err := MemberKubeconfig(cfg, "bp", "rowan", "tok-123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +58,8 @@ func TestMemberKubeconfig(t *testing.T) {
 	if cur == nil {
 		t.Fatalf("current context %q is not in the file", kc.CurrentContext)
 	}
-	if kc.CurrentContext != "bp-yuliya" || cur.Namespace != "bp" {
-		t.Errorf("context %q namespace %q, want bp-yuliya in bp", kc.CurrentContext, cur.Namespace)
+	if kc.CurrentContext != "bp-rowan" || cur.Namespace != "bp" {
+		t.Errorf("context %q namespace %q, want bp-rowan in bp", kc.CurrentContext, cur.Namespace)
 	}
 	cl := kc.Clusters[cur.Cluster]
 	if cl == nil || cl.Server != cfg.Host || string(cl.CertificateAuthorityData) != "ca-bytes" {
@@ -77,7 +77,7 @@ func TestMemberKubeconfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg = &rest.Config{Host: "https://h", TLSClientConfig: rest.TLSClientConfig{CAFile: caFile}}
-	raw, err = MemberKubeconfig(cfg, "bp", "yuliya", "t")
+	raw, err = MemberKubeconfig(cfg, "bp", "rowan", "t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestMemberKubeconfig(t *testing.T) {
 
 func TestAddMemberRefusesBadName(t *testing.T) {
 	s := memberStore(t)
-	for _, name := range []string{"Yuliya", "a_b", strings.Repeat("a", 31)} {
+	for _, name := range []string{"Rowan", "a_b", strings.Repeat("a", 31)} {
 		if _, err := s.AddMember(t.Context(), name); err == nil || !strings.Contains(err.Error(), "lowercase") {
 			t.Errorf("AddMember(%q) = %v, want the name rule", name, err)
 		}
@@ -147,11 +147,11 @@ func TestRemoveMemberGivenUnderTheOldRule(t *testing.T) {
 // Role, both labelled with her name, and a file holding the token.
 func TestAddMemberMakesAKey(t *testing.T) {
 	s := memberStore(t)
-	key, err := s.AddMember(t.Context(), "yuliya")
+	key, err := s.AddMember(t.Context(), "rowan")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key.Name != "yuliya" || key.Username != roles.MemberUsername("bp", "yuliya") || key.Expires.IsZero() {
+	if key.Name != "rowan" || key.Username != roles.MemberUsername("bp", "rowan") || key.Expires.IsZero() {
 		t.Errorf("key = %q %q %v", key.Name, key.Username, key.Expires)
 	}
 	kc, err := clientcmd.Load(key.Kubeconfig)
@@ -163,19 +163,19 @@ func TestAddMemberMakesAKey(t *testing.T) {
 	}
 	c := s.Kube.Client
 	sa := &corev1.ServiceAccount{}
-	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-yuliya"}, sa); err != nil {
+	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-rowan"}, sa); err != nil {
 		t.Fatal(err)
 	}
-	if sa.Labels[roles.MemberLabel] != "yuliya" {
+	if sa.Labels[roles.MemberLabel] != "rowan" {
 		t.Errorf("service account labels %v", sa.Labels)
 	}
 	rb := &rbacv1.RoleBinding{}
-	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-yuliya"}, rb); err != nil {
+	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-rowan"}, rb); err != nil {
 		t.Fatal(err)
 	}
-	if rb.RoleRef.Kind != "Role" || rb.RoleRef.Name != roles.MemberRole || rb.Labels[roles.MemberLabel] != "yuliya" ||
+	if rb.RoleRef.Kind != "Role" || rb.RoleRef.Name != roles.MemberRole || rb.Labels[roles.MemberLabel] != "rowan" ||
 		len(rb.Subjects) != 1 || rb.Subjects[0].Kind != "ServiceAccount" ||
-		rb.Subjects[0].Name != "tiny-member-yuliya" || rb.Subjects[0].Namespace != "bp" {
+		rb.Subjects[0].Name != "tiny-member-rowan" || rb.Subjects[0].Namespace != "bp" {
 		t.Errorf("binding = %+v", rb)
 	}
 	// Her key holds only where the member sandbox binds: a labelled namespace.
@@ -187,15 +187,15 @@ func TestAddMemberMakesAKey(t *testing.T) {
 		t.Errorf("namespace labels %v, want %s=true", ns.Labels, settings.RuntimeLabel)
 	}
 
-	if _, err := s.AddMember(t.Context(), "yuliya"); err == nil || err.Error() != "yuliya already has a key; take it back first" {
+	if _, err := s.AddMember(t.Context(), "rowan"); err == nil || err.Error() != "rowan already has a key; take it back first" {
 		t.Errorf("second key = %v", err)
 	}
 
-	if err := s.RemoveMember(t.Context(), "yuliya"); err != nil {
+	if err := s.RemoveMember(t.Context(), "rowan"); err != nil {
 		t.Fatal(err)
 	}
 	for _, o := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.RoleBinding{}} {
-		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-yuliya"}, o); !apierrors.IsNotFound(err) {
+		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-rowan"}, o); !apierrors.IsNotFound(err) {
 			t.Errorf("%T after RemoveMember: %v", o, err)
 		}
 	}
@@ -210,10 +210,10 @@ func TestAddMemberNeedsTheSwitchboard(t *testing.T) {
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: settings.Name}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddMember(t.Context(), "yuliya"); err == nil || !strings.Contains(err.Error(), "tiny init") {
+	if _, err := s.AddMember(t.Context(), "rowan"); err == nil || !strings.Contains(err.Error(), "tiny init") {
 		t.Fatalf("AddMember without tiny-settings = %v, want a refusal naming tiny init", err)
 	}
-	err := s.Kube.Client.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-yuliya"}, &corev1.ServiceAccount{})
+	err := s.Kube.Client.Get(t.Context(), client.ObjectKey{Namespace: "bp", Name: "tiny-member-rowan"}, &corev1.ServiceAccount{})
 	if !apierrors.IsNotFound(err) {
 		t.Errorf("service account after a refused key: %v", err)
 	}

@@ -4,11 +4,11 @@ import "testing"
 
 func TestIsMember(t *testing.T) {
 	cases := map[string]bool{
-		"system:serviceaccount:bp:tiny-member-yuliya": true,
+		"system:serviceaccount:bp:tiny-member-rowan": true,
 		"system:admin":                          false,
 		"system:serviceaccount:bp:tiny-session": false,
 		"system:serviceaccount:bp:tiny-memberx": false,
-		"tiny-member-yuliya":                    false,
+		"tiny-member-rowan":                    false,
 		"system:serviceaccount:bp:tiny-member-": false,
 	}
 	for u, want := range cases {
@@ -19,12 +19,12 @@ func TestIsMember(t *testing.T) {
 }
 
 func TestMemberNameRoundTrip(t *testing.T) {
-	u := MemberUsername("bp", "yuliya")
-	if u != "system:serviceaccount:bp:tiny-member-yuliya" {
+	u := MemberUsername("bp", "rowan")
+	if u != "system:serviceaccount:bp:tiny-member-rowan" {
 		t.Fatalf("MemberUsername = %q", u)
 	}
 	name, ok := MemberName(u)
-	if !ok || name != "yuliya" {
+	if !ok || name != "rowan" {
 		t.Fatalf("MemberName(%q) = %q, %v", u, name, ok)
 	}
 	if _, ok := MemberName("system:admin"); ok {
@@ -36,12 +36,12 @@ func TestMemberNameRoundTrip(t *testing.T) {
 }
 
 func TestValidMemberName(t *testing.T) {
-	for _, ok := range []string{"yuliya", "a", "anna-2", "a23456789012345678901234567890"} {
+	for _, ok := range []string{"rowan", "a", "anna-2", "a23456789012345678901234567890"} {
 		if err := ValidMemberName(ok); err != nil {
 			t.Errorf("ValidMemberName(%q) = %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "Yuliya", "2anna", "-a", "a_b", "a234567890123456789012345678901", "a:b",
+	for _, bad := range []string{"", "Rowan", "2anna", "-a", "a_b", "a234567890123456789012345678901", "a:b",
 		"ann--b", "ann-"} {
 		err := ValidMemberName(bad)
 		if err == nil {

@@ -82,14 +82,14 @@ func TestEnsureOwnerKeepsExisting(t *testing.T) {
 }
 
 func TestEnsureOwnerAssignsUnowned(t *testing.T) {
-	hers := ownedSession("hers", yuliya, "x")
+	hers := ownedSession("hers", rowan, "x")
 	loose := session("loose", "Running", time.Hour, time.Now())
 	loose.Namespace = "agents"
 	s, c := ownerStore(t, admin, nil, hers, &loose)
 	if _, err := s.EnsureOwner(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"hers": yuliya, "loose": admin} {
+	for name, want := range map[string]string{"hers": rowan, "loose": admin} {
 		se := &agentsv1.Session{}
 		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "agents", Name: name}, se); err != nil {
 			t.Fatal(err)
@@ -134,7 +134,7 @@ func TestEnsureOwnerAddressesOldCards(t *testing.T) {
 func TestEnsureOwnerRefusesMember(t *testing.T) {
 	loose := session("loose", "Running", time.Hour, time.Now())
 	loose.Namespace = "agents"
-	s, c := ownerStore(t, roles.MemberUsername("agents", yuliya), map[string]string{"egress": "true"}, &loose)
+	s, c := ownerStore(t, roles.MemberUsername("agents", rowan), map[string]string{"egress": "true"}, &loose)
 	_, err := s.EnsureOwner(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "only the greenhouse's owner can update it") {
 		t.Fatalf("err = %v", err)
@@ -150,7 +150,7 @@ func TestEnsureOwnerRefusesMember(t *testing.T) {
 }
 
 func TestCreateOwnerRules(t *testing.T) {
-	member := roles.MemberUsername("agents", yuliya)
+	member := roles.MemberUsername("agents", rowan)
 	for caller, want := range map[string]string{
 		member:                                 member,
 		"system:serviceaccount:bp:tiny-runner": maksym,
@@ -170,8 +170,8 @@ func TestCreateOwnerRules(t *testing.T) {
 	}
 	// An explicit owner still wins.
 	s, _ := ownerStore(t, admin, map[string]string{settings.KeyOwner: maksym})
-	se, err := s.Create(t.Context(), CreateOpts{Name: "h", Task: "t", Owner: yuliya})
-	if err != nil || se.Spec.Owner != yuliya {
+	se, err := s.Create(t.Context(), CreateOpts{Name: "h", Task: "t", Owner: rowan})
+	if err != nil || se.Spec.Owner != rowan {
 		t.Fatalf("explicit owner = %q, %v", se.Spec.Owner, err)
 	}
 }

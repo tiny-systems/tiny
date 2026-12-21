@@ -4,7 +4,7 @@ Date: 2026-12-20. Status: draft for the owner's approval.
 
 ## Why
 
-Maksym and Yuliya share a greenhouse. Today the greenhouse file is the only
+Maksym and Rowan share a greenhouse. Today the greenhouse file is the only
 key, and whoever has it has the owner's full power: delete any helper, wipe
 its code, change the internet allow-list or sign-ins, put the greenhouse to
 sleep, delete it. Maksym's words: "so my wife can't destroy my greenhouse".
@@ -65,7 +65,7 @@ real team"). The owner now wants roles for people, enforced.
 
 Member-blocked one-click actions on her own helper that would change a
 setting (e.g. a stuck helper's **Allow** site) become **Ask the owner**:
-a card to the owner "Yuliya's helper wants to reach example.com" with
+a card to the owner "Rowan's helper wants to reach example.com" with
 Allow / Not now. *Call, see below.*
 
 ## How (approach A, chosen 2026-12-20)

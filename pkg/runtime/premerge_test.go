@@ -93,7 +93,7 @@ var memberPremergeRows = []struct {
 		return r.c.Create(ctx, r.card("owners", nil), client.DryRunAll)
 	}, "this is someone else's helper"},
 	{"put a card in a look-alike helper's name", func(ctx context.Context, r *memberRig) error {
-		return r.c.Create(ctx, r.card("m-yuliyab--x", nil), client.DryRunAll)
+		return r.c.Create(ctx, r.card("m-rowanb--x", nil), client.DryRunAll)
 	}, "this is someone else's helper"},
 	{"tie a card to the owner's helper by its label", func(ctx context.Context, r *memberRig) error {
 		q := r.card(r.p("hers"), nil)

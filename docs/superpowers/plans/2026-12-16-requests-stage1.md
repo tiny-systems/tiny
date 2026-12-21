@@ -133,7 +133,7 @@ Any `to` message while agreed (other than deliver/decline/redirect) sets buildin
     - delivery: `s.SendText(other side's session, "request <name> from <owner> · <session>: <intent> — <first 200 chars>")`; this wakes it. Then `SendText(drafting session, "your draft on request <name> was sent (<label>)")`. A missing recipient skips delivery and says so in the result.
     - on a `TurnError`: nothing appended; result is the reason; drafting session gets `"your draft on request <name> was not sent: <reason>"`.
 
-- [ ] **Step 1: Write the failing tests** (fake client fixture like `sleep_test.go`, two sessions `dev` owner `maksym`, `po` owner `yuliya`, a `Me` stub):
+- [ ] **Step 1: Write the failing tests** (fake client fixture like `sleep_test.go`, two sessions `dev` owner `maksym`, `po` owner `rowan`, a `Me` stub):
   - `TestCreateRecordsOwner` — `Create` with empty Owner sets `spec.owner` to Me.
   - `TestSetCollaborationOwnerOnly` — non-owner refused; unowned session claimed; opening without about refused.
   - `TestOpenerCreatesRequest` — answering an opener draft with its suggested label creates a Request in state open with one message, `ApprovedBy` set, and puts one line in `dev`'s inbox.

@@ -33,8 +33,8 @@ const cardsToOwner = "a helper's cards go to its own owner"
 func TestHelperTokenKeepsToItsOwner(t *testing.T) {
 	g := startGreenhouse(t)
 	ctx := context.Background()
-	yuliya := roles.MemberUsername("bp", "yuliya")
-	for name, owner := range map[string]string{"s-a": "system:admin", "s-b": "system:admin", "s-c": yuliya} {
+	rowan := roles.MemberUsername("bp", "rowan")
+	for name, owner := range map[string]string{"s-a": "system:admin", "s-b": "system:admin", "s-c": rowan} {
 		if err := g.admin.Create(ctx, &agentsv1.Session{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "bp"},
 			Spec: agentsv1.SessionSpec{Task: "t", Owner: owner}}); err != nil {
 			t.Fatal(err)
@@ -45,13 +45,13 @@ func TestHelperTokenKeepsToItsOwner(t *testing.T) {
 		return &agentsv1.Question{ObjectMeta: metav1.ObjectMeta{GenerateName: "q-", Namespace: "bp"},
 			Spec: agentsv1.QuestionSpec{Text: "x", Session: agentsv1.SessionRef{Name: session, Kind: "Session"}, For: for_}}
 	}
-	eventually(t, func() error { return pod.Create(ctx, card("s-a", yuliya), client.DryRunAll) }, cardsToOwner)
+	eventually(t, func() error { return pod.Create(ctx, card("s-a", rowan), client.DryRunAll) }, cardsToOwner)
 	for what, q := range map[string]*agentsv1.Question{
-		"a card for someone else":            card("s-a", yuliya),
-		"a card for its owner and another":   card("s-a", "system:admin", yuliya),
+		"a card for someone else":            card("s-a", rowan),
+		"a card for its owner and another":   card("s-a", "system:admin", rowan),
 		"a card for nobody in particular":    card("s-a"),
 		"a card in another helper's name":    card("s-b", "system:admin"),
-		"a card in another owner's helper's": card("s-c", yuliya),
+		"a card in another owner's helper's": card("s-c", rowan),
 	} {
 		if err := pod.Create(ctx, q, client.DryRunAll); err == nil || !strings.Contains(err.Error(), cardsToOwner) {
 			t.Errorf("%s: %v", what, err)
@@ -75,7 +75,7 @@ func TestHelperTokenKeepsToItsOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	unowned := helperPod(t, g, "s-u")
-	eventually(t, func() error { return unowned.Create(ctx, card("s-u", yuliya), client.DryRunAll) }, cardsToOwner)
+	eventually(t, func() error { return unowned.Create(ctx, card("s-u", rowan), client.DryRunAll) }, cardsToOwner)
 	if err := unowned.Create(ctx, card("s-u"), client.DryRunAll); err != nil {
 		t.Errorf("an unowned helper's unaddressed card: %v", err)
 	}
