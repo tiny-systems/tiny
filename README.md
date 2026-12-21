@@ -152,7 +152,9 @@ Full detail: [threat model](https://tinysystems.dev/docs/threat-model/) ·
   instead: `tiny mcp add linear https://mcp.linear.app/mcp` (or
   `tiny mcp --channel website add …`) and every new session in it starts
   with them, after its own (a server of the same name in `spec.mcpServers`
-  wins). `tiny new --mcp-skip NAME` leaves one out. Sessions already
+  wins). A channel lists servers by `url` only, since a `command` would
+  run inside every helper created there, whoever made it; commands go on
+  the greenhouse. `tiny new --mcp-skip NAME` leaves one out. Sessions already
   running keep what they started with. The greenhouse's list is kept in
   the `mcpServers` key of `tiny-settings`, a channel's in its
   `spec.mcpServers`; the session notes in its `tinysystems.io/mcp-inherited`

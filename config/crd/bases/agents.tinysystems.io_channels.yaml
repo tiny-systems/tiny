@@ -60,7 +60,9 @@ spec:
               mcpServers:
                 description: |-
                   MCPServers are MCP servers every helper created in the channel
-                  starts with, next to the greenhouse's own.
+                  starts with, next to the greenhouse's own. Reached by address only:
+                  a command would run inside every helper created in the channel,
+                  whoever made it.
                 items:
                   description: |-
                     MCPServer is an extra MCP server the agent registers next to tiny's own.
@@ -98,6 +100,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: a channel lists MCP servers by url only; commands go on
+                    the greenhouse
+                  rule: self.all(m, !has(m.command))
               title:
                 description: Title is the channel's name for people.
                 maxLength: 80

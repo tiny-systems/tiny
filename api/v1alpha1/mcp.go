@@ -15,12 +15,15 @@ var (
 	mcpPlainPattern = regexp.MustCompile(`^[^\s"'\\]+$`)
 )
 
+// BuiltinMCPName is the name of tiny's own server in every session.
+const BuiltinMCPName = "tiny"
+
 // Check reports what the API server would refuse in m.
 func (m MCPServer) Check() error {
 	switch {
 	case !mcpNamePattern.MatchString(m.Name):
 		return fmt.Errorf("MCP server name %q: use lowercase letters, digits and dashes, starting with a letter (up to 32)", m.Name)
-	case m.Name == "tiny":
+	case m.Name == BuiltinMCPName:
 		return errors.New("the MCP server name tiny is reserved for the built-in server")
 	case (m.URL == "") == (m.Command == ""):
 		return fmt.Errorf("MCP server %s: set exactly one of url or command", m.Name)

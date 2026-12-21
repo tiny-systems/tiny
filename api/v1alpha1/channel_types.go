@@ -22,7 +22,10 @@ type ChannelSpec struct {
 	// +optional
 	Archived bool `json:"archived,omitempty"`
 	// MCPServers are MCP servers every helper created in the channel
-	// starts with, next to the greenhouse's own.
+	// starts with, next to the greenhouse's own. Reached by address only:
+	// a command would run inside every helper created in the channel,
+	// whoever made it.
+	// +kubebuilder:validation:XValidation:rule="self.all(m, !has(m.command))",message="a channel lists MCP servers by url only; commands go on the greenhouse"
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=8

@@ -24,13 +24,15 @@ func newMCPCmd() *cobra.Command {
 		Long: "Lists, adds or removes the MCP servers every new session in the namespace\n" +
 			"starts with, next to its own; with --channel, those of one channel. A session's\n" +
 			"own server of the same name wins, and `tiny new --mcp-skip NAME` leaves one out.\n" +
-			"Sessions already running keep the servers they started with.\n\n" +
+			"Sessions already running keep the servers they started with. A channel lists\n" +
+			"servers by address only: a command would run in every helper made there.\n\n" +
 			"An HTTP server's host must be on the egress allow-list when it's on\n" +
 			"(tiny egress allow HOST). Keep tokens and passwords out of URLs and arguments:\n" +
 			"every session in the namespace can read them.",
 		Example: "  tiny mcp\n" +
 			"  tiny mcp add linear https://mcp.linear.app/mcp\n" +
-			"  tiny mcp --channel website add pw -- npx @playwright/mcp --headless\n" +
+			"  tiny mcp add pw -- npx @playwright/mcp --headless\n" +
+			"  tiny mcp --channel website add figma https://mcp.figma.com/mcp\n" +
 			"  tiny mcp rm linear",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			store, ctx, cancel, err := modelAuthStore(cmd)

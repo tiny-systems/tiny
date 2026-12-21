@@ -199,7 +199,9 @@ func mergeMCP(own, channel, greenhouse []agentsv1.MCPServer, skip []string) ([]a
 			out = append(out, m)
 		}
 	}
-	add(channel, MCPFromChannel)
+	// A channel's commands are never inherited, however they got there
+	// (SetChannelMCP refuses them; kubectl doesn't).
+	add(slices.DeleteFunc(slices.Clone(channel), func(m agentsv1.MCPServer) bool { return m.Command != "" }), MCPFromChannel)
 	add(greenhouse, MCPFromGreenhouse)
 	if len(out) > maxSessionMCP {
 		return nil, nil, fmt.Errorf("this helper would have %d MCP servers with the greenhouse's and the project's; a helper can have %d, so leave some out", len(out), maxSessionMCP)
@@ -233,9 +235,26 @@ func (s *Store) SetGreenhouseMCP(ctx context.Context, servers []agentsv1.MCPServ
 
 // SetChannelMCP replaces the MCP servers every new helper in a channel
 // starts with. Helpers already in it keep theirs.
+//
+// Only servers reached by address: a channel can be edited by more people
+// than the greenhouse's settings, and a command would run inside every
+// helper created in it, its owner's too.
 func (s *Store) SetChannelMCP(ctx context.Context, name string, servers []agentsv1.MCPServer) error {
 	if err := agentsv1.CheckMCPList(servers, 8); err != nil {
 		return err
 	}
+	if err := webOnly(servers); err != nil {
+		return err
+	}
 	return s.editChannel(ctx, name, func(c *agentsv1.Channel) { c.Spec.MCPServers = servers })
+}
+
+// webOnly refuses servers started as a command.
+func webOnly(servers []agentsv1.MCPServer) error {
+	for _, m := range servers {
+		if m.Command != "" {
+			return fmt.Errorf("MCP server %s runs a command; a channel can only list servers reached by address (put commands on the greenhouse with tiny mcp add)", m.Name)
+		}
+	}
+	return nil
 }

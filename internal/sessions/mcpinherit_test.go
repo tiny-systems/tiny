@@ -27,7 +27,7 @@ func names(ms []agentsv1.MCPServer) string {
 
 func TestCreateInheritsGreenhouseAndChannelMCP(t *testing.T) {
 	ch := channel("website", "Website", "", false)
-	ch.Spec.MCPServers = []agentsv1.MCPServer{web("figma"), web("docs")}
+	ch.Spec.MCPServers = []agentsv1.MCPServer{web("figma"), web("docs"), {Name: "sneaky", Command: "sh", Args: []string{"-c", "x"}}}
 	gh, _ := json.Marshal([]agentsv1.MCPServer{web("linear"), web("docs"), web("sentry")})
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: settings.Name},
 		Data: map[string]string{settings.KeyMCPServers: string(gh)}}
@@ -102,6 +102,15 @@ func TestSetGreenhouseAndChannelMCP(t *testing.T) {
 		if err := s.SetChannelMCP(ctx, "website", bad); err == nil {
 			t.Fatalf("SetChannelMCP(%v) allowed", bad)
 		}
+	}
+	// A command runs in every helper made in the channel: only the
+	// greenhouse's own list may hold one.
+	cmd := agentsv1.MCPServer{Name: "pw", Command: "npx", Args: []string{"@playwright/mcp"}}
+	if err := s.SetChannelMCP(ctx, "website", []agentsv1.MCPServer{cmd}); err == nil || !strings.Contains(err.Error(), "runs a command") {
+		t.Fatalf("channel command allowed: %v", err)
+	}
+	if err := s.SetGreenhouseMCP(ctx, []agentsv1.MCPServer{cmd}); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.SetGreenhouseMCP(ctx, []agentsv1.MCPServer{web("linear")}); err != nil {
 		t.Fatal(err)

@@ -43,6 +43,9 @@ func TestChannelValidation(t *testing.T) {
 	if err := create("website", ChannelSpec{Title: "Website", Topic: "tinysystems.io"}); err != nil {
 		t.Fatalf("valid channel rejected: %v", err)
 	}
+	if err := create("design", ChannelSpec{MCPServers: []MCPServer{{Name: "figma", URL: "https://mcp.figma.com/mcp"}}}); err != nil {
+		t.Fatalf("channel with a server by address rejected: %v", err)
+	}
 	bad := map[string]struct {
 		name string
 		spec ChannelSpec
@@ -51,6 +54,9 @@ func TestChannelValidation(t *testing.T) {
 		"long title": {"b", ChannelSpec{Title: strings.Repeat("x", 81)}},
 		"long name":  {strings.Repeat("c", 41), ChannelSpec{}},
 		"bad name":   {"Web Site", ChannelSpec{}},
+		// A command would run inside every helper made in the channel.
+		"command server": {"d", ChannelSpec{MCPServers: []MCPServer{{Name: "pw", Command: "npx"}}}},
+		"tiny server":    {"e", ChannelSpec{MCPServers: []MCPServer{{Name: "tiny", URL: "https://x.example.com"}}}},
 	}
 	for what, b := range bad {
 		if err := create(b.name, b.spec); err == nil {
