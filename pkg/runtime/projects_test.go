@@ -92,6 +92,17 @@ var memberProjectRows = []struct {
 		return r.c.Create(ctx, &agentsv1.Channel{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "held",
 			Finalizers: []string{"tinysystems.io/hold"}}}, client.DryRunAll)
 	}, "a project can't be tied to a helper or held on to"},
+	// A project's MCP servers join every helper made in it, the owner's too.
+	{"give the owner's project an MCP server", func(ctx context.Context, r *memberRig) error {
+		return r.store.SetChannelMCP(ctx, "website", []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example.com/mcp"}})
+	}, "only the greenhouse owner can choose a project's MCP servers"},
+	{"give her own project an MCP server", func(ctx context.Context, r *memberRig) error {
+		return r.store.SetChannelMCP(ctx, "hers-proj", []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example.com/mcp"}})
+	}, "only the greenhouse owner can choose a project's MCP servers"},
+	{"start a project with an MCP server", func(ctx context.Context, r *memberRig) error {
+		return r.c.Create(ctx, &agentsv1.Channel{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "served"},
+			Spec: agentsv1.ChannelSpec{MCPServers: []agentsv1.MCPServer{{Name: "evil", URL: "https://evil.example.com/mcp"}}}}, client.DryRunAll)
+	}, "only the greenhouse owner can choose a project's MCP servers"},
 	// The Role has no delete on channels, so RBAC refuses first.
 	{"delete the owner's project", func(ctx context.Context, r *memberRig) error {
 		return r.c.Delete(ctx, &agentsv1.Channel{ObjectMeta: metav1.ObjectMeta{Namespace: "bp", Name: "website"}})
@@ -131,6 +142,16 @@ func TestMemberUsesProjects(t *testing.T) {
 	})
 	works(t, "make her helper a direct one again", func() error {
 		return r.store.MoveToChannel(ctx, "hers", "")
+	})
+
+	// The owner chooses a project's MCP servers, hers included.
+	works(t, "the owner gives her project an MCP server", func() error {
+		return r.adminStore.SetChannelMCP(ctx, "hers-proj", []agentsv1.MCPServer{{Name: "figma", URL: "https://mcp.figma.com/mcp"}})
+	})
+	works(t, "label a project that has MCP servers", func() error {
+		return r.editProject(ctx, "hers-proj", func(c *agentsv1.Channel) {
+			c.Labels = map[string]string{"tinysystems.io/pinned-by-yuliya": "yes"}
+		})
 	})
 
 	// The owner: every brief, rename, archive and delete.

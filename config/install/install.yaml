@@ -1621,6 +1621,13 @@ spec:
         !variables.update ||
         object.spec.?archived.orValue(false) == oldObject.spec.?archived.orValue(false)
       message: "only the greenhouse owner can archive a project or bring one back"
+    # A project's MCP servers join every helper made in it, the owner's
+    # too: the owner's to choose, from the start.
+    - expression: >-
+        variables.update ?
+          object.spec.?mcpServers.orValue([]) == oldObject.spec.?mcpServers.orValue([]) :
+          size(object.spec.?mcpServers.orValue([])) == 0
+      message: "only the greenhouse owner can choose a project's MCP servers"
     - expression: >-
         request.operation == 'DELETE' ||
         (variables.update ?
