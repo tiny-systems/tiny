@@ -128,3 +128,20 @@ func TestPeerStepsReadAsWords(t *testing.T) {
 		t.Fatalf("other MCP tools keep the generic words: %+v", other)
 	}
 }
+
+// Content a reader can't show is named, never dropped; thinking stays private.
+func TestClaudeOther(t *testing.T) {
+	l := feed(
+		`{"type":"user","uuid":"u1","message":{"content":[{"type":"text","text":"Look at this"},{"type":"image","source":{}}]}}`,
+		`{"type":"assistant","uuid":"a1","message":{"content":[{"type":"thinking","thinking":"secret"},{"type":"redacted_thinking"},{"type":"hologram"}]}}`,
+		`{"type":"user","uuid":"m1","isMeta":true,"message":{"content":[{"type":"image","source":{}}]}}`,
+	)
+	got := make([]string, 0, len(l.Entries))
+	for _, e := range l.Entries {
+		got = append(got, e.Kind+":"+e.Text)
+	}
+	want := "you:Look at this|other:You shared an image|other:The helper sent something this app can't show yet (hologram)"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("got %q", strings.Join(got, "|"))
+	}
+}

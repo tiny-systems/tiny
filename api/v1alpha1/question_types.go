@@ -44,6 +44,12 @@ type QuestionSpec struct {
 	// Text is the question put to the human.
 	// +kubebuilder:validation:MinLength=1
 	Text string `json:"text"`
+
+	// Needs is the content version a reader must know to show this
+	// question as meant (see ContentVersion). A reader that knows less
+	// shows Text, plainly, and says a newer app shows it properly.
+	// +optional
+	Needs int `json:"needs,omitempty"`
 	// Options offered as one-press answers. Empty means free text.
 	// +optional
 	Options []string `json:"options,omitempty"`

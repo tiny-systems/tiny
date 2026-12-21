@@ -120,8 +120,32 @@ func (l *Log) claudeBlocks(c claudeLine, at time.Time, blocks []claudeBlock) {
 				continue
 			}
 			l.add(Entry{ID: b.ID, Kind: KindTool, At: at, Tool: claudeTool(b.Name, b.Input)})
+		case (c.Type == assistant || !c.IsMeta) && b.Type != textBlock && b.Type != "tool_use" && b.Type != "tool_result" && !privateBlock(b.Type):
+			who := "The helper"
+			if c.Type == userRole {
+				who = "You"
+			}
+			l.add(Entry{ID: id, Kind: KindOther, At: at, Text: who + " " + blockWords(b.Type)})
 		}
 	}
+}
+
+// privateBlock is a block that is never shown: the model's own thinking.
+func privateBlock(t string) bool {
+	return t == "thinking" || t == "redacted_thinking"
+}
+
+// blockWords says what a block the app can't show is.
+func blockWords(t string) string {
+	switch t {
+	case "image":
+		return "shared an image"
+	case "document":
+		return "shared a document"
+	case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result":
+		return "used a built-in tool"
+	}
+	return "sent something this app can't show yet (" + t + ")"
 }
 
 // interrupted is the marker Claude Code writes when Esc stops a step.

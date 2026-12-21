@@ -27,6 +27,10 @@ const (
 	KindTool = "tool" // a step the agent took
 	KindTodo = "todo" // the agent's to-do list, as it set it
 	KindNote = "note" // an event: compacted, interrupted
+	// KindOther is something in the conversation a reader can't show
+	// yet (an image, a document, a block type added after this parser):
+	// Text says what it is in plain words, so it is never just dropped.
+	KindOther = "other"
 )
 
 // Verbs a step is described with, and the roles and block types read.

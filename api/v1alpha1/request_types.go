@@ -91,6 +91,11 @@ type RequestMessage struct {
 	// Text of the message.
 	// +kubebuilder:validation:MaxLength=4000
 	Text string `json:"text"`
+	// Needs is the content version a reader must know to show this
+	// message as meant (see ContentVersion); one that knows less shows
+	// Text and says a newer app shows it properly.
+	// +optional
+	Needs int `json:"needs,omitempty"`
 	// Options offered, when the message asks for a choice.
 	// +kubebuilder:validation:MaxItems=10
 	// +optional

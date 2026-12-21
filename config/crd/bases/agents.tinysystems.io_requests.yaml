@@ -149,6 +149,12 @@ spec:
                     link:
                       description: Link points at the work a delivery refers to.
                       type: string
+                    needs:
+                      description: |-
+                        Needs is the content version a reader must know to show this
+                        message as meant (see ContentVersion); one that knows less shows
+                        Text and says a newer app shows it properly.
+                      type: integer
                     options:
                       description: Options offered, when the message asks for a choice.
                       items:

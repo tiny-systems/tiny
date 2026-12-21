@@ -100,6 +100,12 @@ spec:
                   type: string
                 maxItems: 20
                 type: array
+              needs:
+                description: |-
+                  Needs is the content version a reader must know to show this
+                  question as meant (see ContentVersion). A reader that knows less
+                  shows Text, plainly, and says a newer app shows it properly.
+                type: integer
               options:
                 description: Options offered as one-press answers. Empty means free
                   text.
