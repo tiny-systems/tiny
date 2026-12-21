@@ -101,6 +101,42 @@ func (s *Store) execStream(ctx context.Context, pod, container string, cmd []str
 	return exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr})
 }
 
+// execTTY runs cmd in the pod's container on a terminal, for programs
+// that refuse to run without one. The terminal is wide, so a long line
+// (a sign-in link) is never wrapped. Output comes back on stdout.
+func (s *Store) execTTY(ctx context.Context, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	cfg := setGroupVersion(s.Kube.RESTConfig)
+	restClient, err := restClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	req := restClient.Post().
+		Resource("pods").Name(pod).Namespace(s.Kube.Namespace).
+		SubResource("exec").
+		VersionedParams(&corev1.PodExecOptions{
+			Container: container,
+			Command:   cmd,
+			Stdin:     true, Stdout: true, TTY: true,
+		}, scheme.ParameterCodec)
+	exec, err := remotecommand.NewSPDYExecutor(cfg, "POST", req.URL())
+	if err != nil {
+		return err
+	}
+	return exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Tty: true, TerminalSizeQueue: &wideTerminal{}})
+}
+
+// wideTerminal sizes the terminal once, 4000 columns wide; nil after
+// that ends the size updates.
+type wideTerminal struct{ sent bool }
+
+func (w *wideTerminal) Next() *remotecommand.TerminalSize {
+	if w.sent {
+		return nil
+	}
+	w.sent = true
+	return &remotecommand.TerminalSize{Width: 4000, Height: 50}
+}
+
 // notifyPane flashes a short line over the session's tmux status bar —
 // upload progress a human inside the session can see.
 func (s *Store) notifyPane(ctx context.Context, pod, text string) {

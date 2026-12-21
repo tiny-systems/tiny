@@ -221,7 +221,7 @@ func callbackPort(raw string) (int, error) {
 		return 0, errors.New("the sign-in URL has no local callback")
 	}
 	switch cb.Hostname() {
-	case "localhost", "127.0.0.1", "::1":
+	case "localhost", loopback4, loopback6:
 	default:
 		return 0, fmt.Errorf("the sign-in calls back to %s, not this machine", cb.Hostname())
 	}
